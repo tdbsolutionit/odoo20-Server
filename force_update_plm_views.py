@@ -2,25 +2,87 @@
 # Copyright 2026 TDB Solution Co., Ltd.
 import os
 import sys
+import time
+import importlib.util
 import subprocess
+
+
+def _stop_odoo_service():
+    """Tạm dừng dịch vụ Odoo 24/7 để tránh khóa file & xung đột bộ nhớ."""
+    if os.name != 'nt':
+        return
+    print("\n[1/5] Tạm dừng dịch vụ Odoo 24/7...")
+    try:
+        subprocess.run([
+            "powershell", "-Command",
+            "Stop-ScheduledTask -TaskName 'Odoo_Server_24_7' -ErrorAction SilentlyContinue"
+        ], capture_output=True, timeout=15)
+        time.sleep(2)
+        print("  [OK] Đã tạm dừng Odoo_Server_24_7.")
+    except Exception as e:
+        print(f"  [Lưu ý dừng task]: {e}")
+
+
+def _start_odoo_service():
+    """Khởi động lại dịch vụ Odoo 24/7."""
+    if os.name != 'nt':
+        return
+    print("\n[5/5] Khởi động lại dịch vụ Odoo 24/7...")
+    try:
+        subprocess.run([
+            "powershell", "-Command",
+            "Start-ScheduledTask -TaskName 'Odoo_Server_24_7' -ErrorAction SilentlyContinue"
+        ], capture_output=True, timeout=15)
+        print("  [OK] Dịch vụ Odoo 24/7 đã khởi động lại hoàn tất!")
+    except Exception as e:
+        print(f"  [Lưu ý khởi động task]: {e}")
+
+
+def _ensure_python_dependencies():
+    """Kiểm tra và tự động cài các thư viện Python bắt buộc cho plm_automated_convertion."""
+    print("\n[1.5/5] Kiểm tra thư viện Python phụ thuộc (ezdxf, matplotlib, cadquery, numpy-stl, to-3mf)...")
+    required_pkgs = {
+        "ezdxf": "ezdxf",
+        "matplotlib": "matplotlib",
+        "cadquery": "cadquery",
+        "stl": "numpy-stl",
+        "to_3mf": "to-3mf",
+    }
+    missing = [pip_name for mod_name, pip_name in required_pkgs.items() if importlib.util.find_spec(mod_name) is None]
+    if not missing:
+        print("  [OK] Đã có đầy đủ thư viện Python cần thiết.")
+        return
+    print(f"  * Đang cài đặt các thư viện còn thiếu: {', '.join(missing)}...")
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", *missing],
+            check=True,
+        )
+        print("  [OK] Đã cài đặt xong thư viện Python.")
+    except Exception as e:
+        print(f"  [Cảnh báo cài pip]: {e}")
+
 
 def main():
     print("=" * 80)
     print(">>> NÂNG CẤP CHUẨN HÓA TOÀN DIỆN PHÂN HỆ PLM (ODOO ORM NATIVE) <<<")
     print("=" * 80)
 
-    # 1. Tạm dừng dịch vụ Odoo 24/7 để tránh khóa file & bộ nhớ
-    if os.name == 'nt':
-        print("\n[1/4] Tạm dừng dịch vụ Odoo 24/7...")
-        try:
-            subprocess.run([
-                "powershell", "-Command",
-                "Stop-ScheduledTask -TaskName 'Odoo_Server_24_7' -ErrorAction SilentlyContinue"
-            ], capture_output=True, timeout=10)
-            print("  [OK] Đã tạm dừng Odoo_Server_24_7.")
-        except Exception as e:
-            print(f"  [Lưu ý dừng task]: {e}")
+    _stop_odoo_service()
 
+    try:
+        _ensure_python_dependencies()
+        _run_upgrade()
+    finally:
+        # Luôn đảm bảo khởi động lại dịch vụ 24/7 kể cả khi gặp lỗi giữa chừng
+        _start_odoo_service()
+
+    print("\n" + "=" * 80)
+    print(">>> HOÀN TẤT NÂNG CẤP! VUI LÒNG BẤM CTRL + F5 TRÊN TRÌNH DUYỆT ĐỂ XEM KẾT QUẢ <<<")
+    print("=" * 80)
+
+
+def _run_upgrade():
     # Xác định thư mục gốc odoo
     current_dir = os.path.dirname(os.path.abspath(__file__))
     odoo_dir = os.path.abspath(os.path.join(current_dir, '..')) if os.path.basename(current_dir) in ('scripts', 'custom_addons') else current_dir
@@ -29,7 +91,7 @@ def main():
         sys.path.insert(0, odoo_dir)
 
     # 2. Khởi tạo Odoo ORM & Registry
-    print("\n[2/4] Kết nối Registry Odoo 20 (database: odoo20)...")
+    print("\n[2/5] Kết nối Registry Odoo 20 (database: odoo20)...")
     import odoo
     from odoo.tools import config
     try:
@@ -153,26 +215,14 @@ def main():
             cr.rollback()
             print(f"  [Lưu ý noupdate]: {e}")
 
-        # 3. Quét và nâng cấp trực tiếp qua Odoo ORM (chuẩn native 100%)
-        print("\n[3/4] Quét và Nâng cấp module qua Odoo ORM...")
+        # 3. Quét, cài đặt module mới và nâng cấp trực tiếp qua Odoo ORM
+        print("\n[3/5] Quét, Cài đặt mới & Nâng cấp module qua Odoo ORM...")
         try:
             env['ir.module.module'].update_list()
             cr.commit()
         except Exception as e:
             cr.rollback()
             print(f"  [Lưu ý update_list]: {e}")
-
-        # Nâng cấp module plm gốc trước
-        mod_plm = env['ir.module.module'].search([('name', '=', 'plm')], limit=1)
-        if mod_plm and mod_plm.state == 'installed':
-            print("  * Đang nâng cấp nạp lại module plm gốc...")
-            try:
-                mod_plm.button_immediate_upgrade()
-                cr.commit()
-                print("  [OK] Nâng cấp module plm thành công!")
-            except Exception as e:
-                cr.rollback()
-                print(f"  [Lỗi nâng cấp plm]: {e}")
 
         # Đảm bảo cả 2 ngôn ngữ en_US và vi_VN đều được kích hoạt trong res_lang
         try:
@@ -183,29 +233,67 @@ def main():
             cr.rollback()
             print(f"  [Lưu ý res_lang]: {e}")
 
-        # Nâng cấp module tdb_plm_custom
-        mod_tdb = env['ir.module.module'].search([('name', '=', 'tdb_plm_custom')], limit=1)
-        if mod_tdb:
-            print("  * Đang nâng cấp nạp lại module tdb_plm_custom (Nút Lock & Banners)...")
-            try:
-                mod_tdb.button_immediate_upgrade()
-                cr.commit()
-                print("  [OK] Nâng cấp module tdb_plm_custom thành công rực rỡ!")
-            except Exception as e:
-                cr.rollback()
-                print(f"  [Lỗi nâng cấp tdb_plm_custom]: {e}")
+        # Cài đặt các module mới nếu chưa cài (plm_project, plm_project_link, plm_web_3d, plm_automated_convertion)
+        new_modules = ['plm_project', 'plm_project_link', 'plm_web_3d', 'plm_automated_convertion']
+        for mod_name in new_modules:
+            mod = env['ir.module.module'].search([('name', '=', mod_name)], limit=1)
+            if mod and mod.state == 'uninstalled':
+                print(f"  * Đang cài đặt module mới '{mod_name}'...")
+                try:
+                    mod.button_immediate_install()
+                    cr.commit()
+                    print(f"  [OK] Cài đặt module '{mod_name}' thành công!")
+                except Exception as e:
+                    cr.rollback()
+                    print(f"  [Lỗi cài đặt {mod_name}]: {e}")
 
-        # Nâng cấp module custom_home_menu (bộ chuyển đổi ngôn ngữ)
-        mod_home = env['ir.module.module'].search([('name', '=', 'custom_home_menu')], limit=1)
-        if mod_home and mod_home.state == 'installed':
-            print("  * Đang nâng cấp module custom_home_menu...")
-            try:
-                mod_home.button_immediate_upgrade()
-                cr.commit()
-                print("  [OK] Nâng cấp module custom_home_menu thành công!")
-            except Exception as e:
-                cr.rollback()
-                print(f"  [Lỗi nâng cấp custom_home_menu]: {e}")
+        # Nâng cấp các module đã cài đặt theo đúng thứ tự phụ thuộc
+        upgrade_modules = [
+            'plm',
+            'plm_project',
+            'plm_project_link',
+            'tdb_plm_custom',
+            'tdb_custom_plm',
+            'tdb_dms_custom',
+            'custom_home_menu',
+        ]
+        for mod_name in upgrade_modules:
+            mod = env['ir.module.module'].search([('name', '=', mod_name)], limit=1)
+            if mod and mod.state == 'installed':
+                print(f"  * Đang nâng cấp module '{mod_name}'...")
+                try:
+                    mod.button_immediate_upgrade()
+                    cr.commit()
+                    print(f"  [OK] Nâng cấp module '{mod_name}' thành công!")
+                except Exception as e:
+                    cr.rollback()
+                    print(f"  [Lỗi nâng cấp {mod_name}]: {e}")
+
+        # Bước 3.0b: Tự động cấp đủ quyền mới (PLM Project & Reviewer/Confirm) cho Administrator (user ID 2)
+        print("\n[3.0b] Cấp quyền quản trị PLM Project & Review/Release cho tài khoản Administrator...")
+        try:
+            admin_user = env['res.users'].browse(2)
+            if admin_user.exists():
+                group_xmlids = [
+                    'plm_project.group_plm_project_user',
+                    'plm_project.group_plm_project_manager',
+                    'tdb_custom_plm.group_review_manager',
+                    'tdb_custom_plm.group_review_admin',
+                ]
+                groups_to_add = []
+                for xmlid in group_xmlids:
+                    grp = env.ref(xmlid, raise_if_not_found=False)
+                    if grp and grp not in admin_user.group_ids:
+                        groups_to_add.append((4, grp.id))
+                if groups_to_add:
+                    admin_user.write({'group_ids': groups_to_add})
+                    cr.commit()
+                    print(f"  [OK] Đã cấp thêm {len(groups_to_add)} nhóm quyền mới cho Administrator.")
+                else:
+                    print("  [OK] Administrator đã có đầy đủ các nhóm quyền.")
+        except Exception as e:
+            cr.rollback()
+            print(f"  [Lưu ý cấp quyền Administrator]: {e}")
 
         # Bước 3.1: Đồng bộ hóa toàn diện đa ngôn ngữ (Bilingual EN/VI) vào ir_ui_view.arch_db
         print("\n[3.1] Đồng bộ hóa bản dịch Tiếng Việt (vi_VN) và Tiếng Anh (en_US) trực tiếp vào ir_ui_view.arch_db...")
@@ -527,21 +615,6 @@ def main():
 
         cr.commit()
 
-    # 4. Khởi động lại dịch vụ Odoo 24/7
-    if os.name == 'nt':
-        print("\n[4/4] Khởi động lại dịch vụ Odoo 24/7...")
-        try:
-            subprocess.run([
-                "powershell", "-Command",
-                "Start-ScheduledTask -TaskName 'Odoo_Server_24_7' -ErrorAction SilentlyContinue"
-            ], capture_output=True, timeout=10)
-            print("  [OK] Dịch vụ Odoo 24/7 đã khởi động lại hoàn tất!")
-        except Exception as e:
-            print(f"  [Lưu ý khởi động task]: {e}")
-
-    print("\n" + "=" * 80)
-    print(">>> HOÀN TẤT NÂNG CẤP! VUI LÒNG BẤM CTRL + F5 TRÊN TRÌNH DUYỆT ĐỂ XEM KẾT QUẢ <<<")
-    print("=" * 80)
 
 if __name__ == '__main__':
     main()
