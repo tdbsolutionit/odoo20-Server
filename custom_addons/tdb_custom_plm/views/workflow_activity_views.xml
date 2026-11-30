@@ -20,6 +20,9 @@
         <field name="model">mail.activity</field>
         <field name="inherit_id" ref="mail.mail_activity_view_form_popup"/>
         <field name="arch" type="xml">
+            <xpath expr="//field[@name='activity_type_id' and @widget='badges_many2one']" position="attributes">
+                <attribute name="domain">['&amp;', '|', ('res_model', '=', False), ('res_model', '=', res_model), '|', ('id', '=', activity_type_id), ('id', 'not in', [%(tdb_custom_plm.activity_type_review)d, %(tdb_custom_plm.activity_type_forward)d, %(tdb_custom_plm.activity_type_redo)d])]</attribute>
+            </xpath>
             <xpath expr="//form" position="inside">
                 <group invisible="not tdb_plm_kind">
                     <field name="tdb_plm_kind"/>
