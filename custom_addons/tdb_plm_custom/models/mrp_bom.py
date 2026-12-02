@@ -9,16 +9,18 @@ Phần mở rộng Kiểm toán Thay đổi Kỹ thuật cho Định mức Vật
 import logging
 from markupsafe import Markup
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tools.float_utils import float_compare, float_round
 
 _logger = logging.getLogger(__name__)
 
 
 def _format_qty(qty):
-    """Định dạng số lượng linh kiện gọn gàng (ví dụ: 2 thay vì 2.0, 2.5 giữ nguyên)."""
+    """Định dạng số lượng linh kiện dạng số nguyên gọn gàng."""
     try:
         f = float(qty)
+        if f.is_integer():
+            return str(int(round(f)))
         return f"{f:g}"
     except (ValueError, TypeError):
         return str(qty)
@@ -28,10 +30,33 @@ class MrpBom(models.Model):
     _inherit = "mrp.bom"
 
     # =========================================================================
-    # FIELD-LEVEL TRACKING CHO BOM HEADER (HT-5)
+    # FIELD-LEVEL TRACKING CHO BOM HEADER (HT-5) & RÀNG BUỘC SỐ NGUYÊN
     # =========================================================================
     code = fields.Char(string="Reference", tracking=True)
-    product_qty = fields.Float(string="Quantity", tracking=True)
+    product_qty = fields.Float(string="Quantity", tracking=True, digits=(16, 0))
+
+    @api.constrains("product_qty")
+    def _check_integer_product_qty(self):
+        """Ràng buộc số lượng BOM Header chỉ được nhập số nguyên dương (>= 1)."""
+        for bom in self:
+            if bom.product_qty is not None:
+                if bom.product_qty <= 0 or not float(bom.product_qty).is_integer():
+                    raise ValidationError(_(
+                        "Số lượng định mức vật tư (BOM) chỉ được phép nhập số nguyên dương (ví dụ: 1, 2, 3...). "
+                        "Giá trị không hợp lệ: %s"
+                    ) % _format_qty(bom.product_qty))
+
+    @api.onchange("product_qty")
+    def _onchange_integer_product_qty(self):
+        if self.product_qty is not None and (self.product_qty <= 0 or not float(self.product_qty).is_integer()):
+            invalid_val = _format_qty(self.product_qty)
+            self.product_qty = max(1, int(round(self.product_qty)))
+            return {
+                "warning": {
+                    "title": _("Số lượng phải là số nguyên"),
+                    "message": _("Số lượng chỉ được nhập số nguyên dương (không dùng số thập phân như %s). Hệ thống đã tự động làm tròn thành %s.") % (invalid_val, int(self.product_qty)),
+                }
+            }
 
     # =========================================================================
     # THUẬT TOÁN ĐỐI SOÁT KHÁC BIỆT BOM (BOM DIFF ENGINE - HT-3.1)
@@ -331,6 +356,31 @@ class MrpBom(models.Model):
 
 class MrpBomLine(models.Model):
     _inherit = "mrp.bom.line"
+
+    product_qty = fields.Float(string="Quantity", digits=(16, 0))
+
+    @api.constrains("product_qty")
+    def _check_integer_line_qty(self):
+        """Ràng buộc số lượng dòng linh kiện BOM chỉ được nhập số nguyên dương (>= 1)."""
+        for line in self:
+            if line.product_qty is not None:
+                if line.product_qty <= 0 or not float(line.product_qty).is_integer():
+                    raise ValidationError(_(
+                        "Số lượng linh kiện trong BOM chỉ được phép nhập số nguyên dương (ví dụ: 1, 2, 3...). "
+                        "Giá trị không hợp lệ: %s"
+                    ) % _format_qty(line.product_qty))
+
+    @api.onchange("product_qty")
+    def _onchange_integer_line_qty(self):
+        if self.product_qty is not None and (self.product_qty <= 0 or not float(self.product_qty).is_integer()):
+            invalid_val = _format_qty(self.product_qty)
+            self.product_qty = max(1, int(round(self.product_qty)))
+            return {
+                "warning": {
+                    "title": _("Số lượng phải là số nguyên"),
+                    "message": _("Số lượng linh kiện chỉ được nhập số nguyên dương (không dùng số thập phân như %s). Hệ thống đã tự động làm tròn thành %s.") % (invalid_val, int(self.product_qty)),
+                }
+            }
 
     # =========================================================================
     # KIỂM TOÁN BIẾN ĐỘNG DÒNG LINH KIỆN (BOM LINE AUDIT TRAIL)

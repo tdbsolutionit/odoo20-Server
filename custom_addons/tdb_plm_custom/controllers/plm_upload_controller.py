@@ -6,9 +6,14 @@ Controller kế thừa và mở rộng OdooPLM UploadDocument:
 - Lưu thông tin máy trạm CAD vào model plm.desktop.token.
 - Tự động chặn và từ chối kết nối (403/401) nếu máy trạm CAD đã bị thu hồi quyền từ xa.
 """
+import base64
+import io
 import logging
 import mimetypes
+import os
 import urllib.parse
+import zipfile
+from collections import deque
 from odoo.http import route, request, Response
 from odoo.addons.plm.controllers.main import UploadDocument
 
@@ -209,19 +214,121 @@ class TdbPlmUploadDocument(UploadDocument):
                 pass
 
         filename = history.get_clean_filename()
-        safe_filename = filename.replace('"', '_').replace('\r', '').replace('\n', '')
-        mimetype = mimetypes.guess_type(safe_filename)[0] or 'application/octet-stream'
-        quoted_filename = urllib.parse.quote(safe_filename)
+        safe_filename = os.path.basename(filename).replace('"', '_').replace('\r', '').replace('\n', '')
+
+        # Bước 1: Kiểm tra tài liệu có phải Assembly chứa chi tiết con 3D không (chỉ xét HiTree / RfTree, loại bỏ LyTree)
+        root_doc = history.document_id
+        child_rels = root_doc.child_relation_ids.filtered(
+            lambda r: r.link_kind in ('HiTree', 'RfTree') and r.child_id and r.child_id.id != root_doc.id
+        ) if root_doc else False
+
+        # Trường hợp 1: Tài liệu đơn (Part lẻ / Bản vẽ 2D không có chi tiết con) -> Tải đơn file gốc
+        if not child_rels:
+            mimetype = mimetypes.guess_type(safe_filename)[0] or 'application/octet-stream'
+            quoted_filename = urllib.parse.quote(safe_filename)
+
+            headers = [
+                ('Content-Type', mimetype),
+                ('Content-Disposition', f'attachment; filename="{safe_filename}"; filename*=UTF-8\'\'{quoted_filename}'),
+                ('Content-Length', str(len(raw_bytes))),
+                ('Cache-Control', 'no-cache, no-store, must-revalidate'),
+                ('Pragma', 'no-cache'),
+                ('Expires', '0'),
+            ]
+            return Response(raw_bytes, headers=headers)
+
+        # Trường hợp 2: Assembly có chứa chi tiết con -> Đóng gói phẳng toàn bộ cây cấu trúc thành 1 tệp .zip
+        descendant_docs = self._collect_descendant_docs(root_doc)
+        zip_buffer = io.BytesIO()
+        seen_names = {safe_filename}
+
+        with zipfile.ZipFile(zip_buffer, mode='w', compression=zipfile.ZIP_DEFLATED) as zf:
+            # Ghi Assembly cha (phiên bản history đang chọn) vào thư mục gốc ZIP
+            zf.writestr(safe_filename, raw_bytes)
+
+            # Ghi lần lượt từng Part con / Sub-Assembly đệ quy
+            for child_doc in descendant_docs:
+                try:
+                    child_bytes, child_name = self._get_child_doc_bytes_and_name(history, child_doc)
+                    if not child_bytes:
+                        _logger.warning(
+                            f"[TDB PLM] Bỏ qua chi tiết con '{child_doc.name or child_doc.id}' khi đóng gói ZIP vì không có dữ liệu nhị phân."
+                        )
+                        continue
+                    unique_name = self._dedupe_zip_filename(child_name, seen_names)
+                    zf.writestr(unique_name, child_bytes)
+                except Exception as child_err:
+                    _logger.warning(f"[TDB PLM] Lỗi đọc chi tiết con ID {child_doc.id} khi đóng gói ZIP: {child_err}")
+
+        zip_bytes = zip_buffer.getvalue()
+        base_stem = os.path.splitext(safe_filename)[0] or f"assembly_{history.id}"
+        ver_suffix = (history.version or f"v{history.version_number or 1}").strip().replace(' ', '_')
+        zip_filename = f"{base_stem}_{ver_suffix}.zip".replace('"', '_').replace('\r', '').replace('\n', '')
+        quoted_zip_name = urllib.parse.quote(zip_filename)
 
         headers = [
-            ('Content-Type', mimetype),
-            ('Content-Disposition', f'attachment; filename="{safe_filename}"; filename*=UTF-8\'\'{quoted_filename}'),
-            ('Content-Length', str(len(raw_bytes))),
+            ('Content-Type', 'application/zip'),
+            ('Content-Disposition', f'attachment; filename="{zip_filename}"; filename*=UTF-8\'\'{quoted_zip_name}'),
+            ('Content-Length', str(len(zip_bytes))),
             ('Cache-Control', 'no-cache, no-store, must-revalidate'),
             ('Pragma', 'no-cache'),
             ('Expires', '0'),
         ]
-        return Response(raw_bytes, headers=headers)
+        return Response(zip_bytes, headers=headers)
+
+    def _collect_descendant_docs(self, root_doc):
+        """Duyệt BFS đệ quy qua child_relation_ids (HiTree, RfTree) để thu thập tất cả Part con và Sub-Assembly con."""
+        visited_ids = {root_doc.id}
+        descendants = []
+        queue = deque([root_doc])
+
+        while queue:
+            current_doc = queue.popleft()
+            rels = current_doc.child_relation_ids.filtered(
+                lambda r: r.link_kind in ('HiTree', 'RfTree') and r.child_id
+            )
+            for rel in rels:
+                child = rel.child_id
+                if child.id not in visited_ids:
+                    visited_ids.add(child.id)
+                    descendants.append(child)
+                    queue.append(child)
+        return descendants
+
+    def _get_child_doc_bytes_and_name(self, history, child_doc):
+        """Lấy dữ liệu nhị phân và tên file CAD chuẩn của chi tiết con (có fallback sang snapshot lịch sử mới nhất)."""
+        child_bytes = history._read_attachment_bytes(child_doc)
+        if not child_bytes:
+            snap_model = request.env['plm.document.history'].sudo()
+            snaps = snap_model.search(
+                [('document_id', '=', child_doc.id)],
+                order='version_number desc, id desc',
+            )
+            for snap in snaps:
+                child_bytes = snap.get_raw_data()
+                if child_bytes:
+                    break
+
+        raw_name = (child_doc.name or '').strip()
+        if not raw_name:
+            code = child_doc.engineering_code or f"part_{child_doc.id}"
+            raw_name = f"{code}.SLDPRT"
+        safe_child_name = os.path.basename(raw_name).replace('"', '_').replace('\r', '').replace('\n', '')
+        return child_bytes, safe_child_name
+
+    def _dedupe_zip_filename(self, filename, seen_names):
+        """Đảm bảo tên file ghi vào thư mục gốc của ZIP không bị trùng lặp."""
+        if filename not in seen_names:
+            seen_names.add(filename)
+            return filename
+        stem, ext = os.path.splitext(filename)
+        idx = 1
+        while True:
+            candidate = f"{stem}_{idx}{ext}"
+            if candidate not in seen_names:
+                seen_names.add(candidate)
+                return candidate
+            idx += 1
 
     @route(
         "/plm/ir_attachment_printout/<int:id>",

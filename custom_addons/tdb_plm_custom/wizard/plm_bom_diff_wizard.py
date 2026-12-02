@@ -171,8 +171,8 @@ class PlmBomDiffLine(models.TransientModel):
         readonly=True,
     )
     state_label = fields.Char(string="Nhãn trạng thái", readonly=True)
-    old_qty = fields.Float(string="SL Cũ (Target)", readonly=True)
-    new_qty = fields.Float(string="SL Mới (Base)", readonly=True)
-    diff_qty = fields.Float(string="Độ lệch (+/-)", readonly=True)
+    old_qty = fields.Integer(string="SL Cũ (Target)", readonly=True)
+    new_qty = fields.Integer(string="SL Mới (Base)", readonly=True)
+    diff_qty = fields.Integer(string="Độ lệch (+/-)", readonly=True)
     uom_name = fields.Char(string="ĐVT", readonly=True)
     source_doc_name = fields.Char(string="Bản vẽ CAD", readonly=True)
