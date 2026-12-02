@@ -251,7 +251,7 @@ class IrAttachment(models.Model):
 
         for doc in self:
             last_history = History.search(
-                [('document_id', '=', doc.id)],
+                [('document_id', '=', doc.id), ('event_type', '=', 'snapshot')],
                 order='version_number desc, id desc',
                 limit=1
             )
