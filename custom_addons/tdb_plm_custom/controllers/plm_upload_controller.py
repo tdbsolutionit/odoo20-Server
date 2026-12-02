@@ -162,9 +162,10 @@ class TdbPlmUploadDocument(UploadDocument):
     )
     def download_history_file(self, history_id, **kw):
         """Tải file snapshot lịch sử phiên bản với tên tệp và phần mở rộng CAD chuẩn (chống tự động đổi đuôi sang .bin)."""
-        history = request.env['plm.document.history'].sudo().browse(history_id)
-        if not history.exists():
+        history = request.env['plm.document.history'].browse(history_id).exists()
+        if not history or not history.has_access('read') or not history.document_id.has_access('read'):
             return request.not_found()
+        history = history.sudo()
 
         raw_bytes = history.get_raw_data()
 
