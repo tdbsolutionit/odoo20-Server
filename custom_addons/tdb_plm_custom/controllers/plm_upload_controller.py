@@ -162,8 +162,11 @@ class TdbPlmUploadDocument(UploadDocument):
     )
     def download_history_file(self, history_id, **kw):
         """Tải file snapshot lịch sử phiên bản với tên tệp và phần mở rộng CAD chuẩn (chống tự động đổi đuôi sang .bin)."""
-        history = request.env['plm.document.history'].sudo().browse(history_id)
-        if not history.exists():
+        history = request.env['plm.document.history'].browse(history_id).exists()
+        if not history or not history.has_access('read') or not history.document_id.has_access('read'):
+            return request.not_found()
+        history = history.sudo()
+        if history.event_type != 'snapshot':
             return request.not_found()
 
         raw_bytes = history.get_raw_data()
@@ -172,6 +175,7 @@ class TdbPlmUploadDocument(UploadDocument):
         if not raw_bytes and history.document_id:
             other_histories = request.env['plm.document.history'].sudo().search([
                 ('document_id', '=', history.document_id.id),
+                ('event_type', '=', 'snapshot'),
                 ('id', '!=', history.id)
             ], order='version_number desc, id desc')
             for oh in other_histories:
@@ -301,7 +305,7 @@ class TdbPlmUploadDocument(UploadDocument):
         if not child_bytes:
             snap_model = request.env['plm.document.history'].sudo()
             snaps = snap_model.search(
-                [('document_id', '=', child_doc.id)],
+                [('document_id', '=', child_doc.id), ('event_type', '=', 'snapshot')],
                 order='version_number desc, id desc',
             )
             for snap in snaps:

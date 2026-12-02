@@ -251,7 +251,7 @@ class IrAttachment(models.Model):
 
         for doc in self:
             last_history = History.search(
-                [('document_id', '=', doc.id)],
+                [('document_id', '=', doc.id), ('event_type', '=', 'snapshot')],
                 order='version_number desc, id desc',
                 limit=1
             )
@@ -1179,10 +1179,26 @@ class IrAttachment(models.Model):
     def action_web_checkin(self):
         """Cho phép kỹ sư giữ Key bấm Check-in trực tiếp trên Web Browser."""
         self.ensure_one()
-        self._check_key_holder_permission()
+        self.check_access('write')
+        if not self.try_lock_for_update(allow_referencing=True):
+            raise UserError(_("Tài liệu đang được cập nhật. Vui lòng thử Check-in lại."))
+        self.invalidate_recordset()
 
-        if not self.isCheckedOutByMe():
-            self.with_context(is_web_operation=True).checkout(f"Web ({self.env.user.name})", "web_browser", showError=False)
+        checkouts = self.env['plm.checkout'].sudo().search([('documentid', '=', self.id)])
+        if self.env.user not in checkouts.userid:
+            has_history = self.env['plm.document.history'].sudo().search_count([
+                ('document_id', '=', self.id),
+            ], limit=1)
+            first_checkin = self.is_plm and not has_history and not checkouts and (
+                self.key_holder_id == self.env.user or (not self.key_holder_id and self.create_uid == self.env.user)
+            )
+            if not first_checkin:
+                self._check_key_holder_permission()
+                raise UserError(_("Bạn chưa Check-out tài liệu này. Vui lòng Check-out trước khi Check-in."))
+            if not self.key_holder_id and self.engineering_state == 'draft':
+                self.action_lock_key()
+
+        self._check_key_holder_permission()
 
         # _check_in() đã tự động tạo 1 snapshot duy nhất và xóa checkout
         self.with_context(is_web_operation=True)._check_in()

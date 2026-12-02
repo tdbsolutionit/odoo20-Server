@@ -259,6 +259,8 @@ def _run_upgrade():
         ]
         for mod_name in upgrade_modules:
             mod = env['ir.module.module'].search([('name', '=', mod_name)], limit=1)
+            if mod_name == 'tdb_plm_custom' and (not mod or mod.state != 'installed'):
+                raise RuntimeError("Module tdb_plm_custom chưa được cài trên database đích.")
             if mod and mod.state == 'installed':
                 print(f"  * Đang nâng cấp module '{mod_name}'...")
                 try:
@@ -267,6 +269,8 @@ def _run_upgrade():
                     print(f"  [OK] Nâng cấp module '{mod_name}' thành công!")
                 except Exception as e:
                     cr.rollback()
+                    if mod_name == 'tdb_plm_custom':
+                        raise RuntimeError("Không nâng cấp được tdb_plm_custom.") from e
                     print(f"  [Lỗi nâng cấp {mod_name}]: {e}")
 
         # Bước 3.0b: Tự động cấp đủ quyền mới (PLM Project & Reviewer/Confirm) cho Administrator (user ID 2)
@@ -642,6 +646,22 @@ def _run_upgrade():
             print(f"  [Lưu ý clear cache]: {e}")
 
         cr.commit()
+
+    # Read the registry rebuilt by button_immediate_upgrade, not the old environment.
+    with Registry(db_name).cursor() as cr:
+        env = odoo.api.Environment(cr, odoo.SUPERUSER_ID, {})
+        _verify_plm_history_upgrade(env)
+
+
+def _verify_plm_history_upgrade(env):
+    history = env['plm.document.history']
+    if not {'event_type', 'previous_key_holder_id'}.issubset(history._fields):
+        raise RuntimeError("Thiếu trường Force Unlock trong lịch sử PLM sau nâng cấp.")
+
+    access = env['ir.access'].search([('model_id.model', '=', history._name)])
+    if not access or any(rule.operation != 'r' for rule in access):
+        raise RuntimeError("Quyền lịch sử PLM chưa được cập nhật thành chỉ đọc.")
+    print("  [OK] Đã kiểm tra trường Force Unlock và quyền chỉ đọc của lịch sử PLM.")
 
 
 if __name__ == '__main__':
