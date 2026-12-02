@@ -295,6 +295,34 @@ def _run_upgrade():
             cr.rollback()
             print(f"  [Lưu ý cấp quyền Administrator]: {e}")
 
+        # Bước 3.0c: Dọn Key trên tài liệu đã ban hành & đồng bộ trạng thái Linh kiện liên kết
+        print("\n[3.0c] Dọn Key tài liệu đã ban hành & đồng bộ trạng thái Linh kiện liên kết...")
+        try:
+            released_docs = env['ir.attachment'].sudo().search([
+                ('is_plm', '=', True),
+                ('engineering_state', 'in', ['confirmed', 'released', 'obsoleted']),
+            ])
+            docs_with_key = released_docs.filtered(lambda d: d.key_holder_id)
+            if docs_with_key:
+                docs_with_key.with_context(skip_released_freeze=True, skip_key_holder_check=True, odooPLM=False).write({'key_holder_id': False})
+            leftover_co = env['plm.checkout'].sudo().search([
+                ('documentid.engineering_state', 'in', ['confirmed', 'released', 'obsoleted'])
+            ])
+            if leftover_co:
+                leftover_co.with_context(skip_error_check=True, skip_checkin_audit=True).unlink()
+            synced_comps = 0
+            for doc in released_docs:
+                if hasattr(doc, '_tdb_sync_linked_components_state') and doc.linkedcomponents:
+                    for comp in doc.linkedcomponents:
+                        if comp.engineering_state != doc.engineering_state:
+                            doc._tdb_sync_state_record(comp.product_tmpl_id or comp, {'engineering_state': doc.engineering_state})
+                            synced_comps += 1
+            cr.commit()
+            print(f"  [OK] Đã nhả Key cho {len(docs_with_key)} tài liệu & đồng bộ {synced_comps} linh kiện liên kết.")
+        except Exception as e:
+            cr.rollback()
+            print(f"  [Lưu ý dọn Key/đồng bộ linh kiện]: {e}")
+
         # Bước 3.1: Đồng bộ hóa toàn diện đa ngôn ngữ (Bilingual EN/VI) vào ir_ui_view.arch_db
         print("\n[3.1] Đồng bộ hóa bản dịch Tiếng Việt (vi_VN) và Tiếng Anh (en_US) trực tiếp vào ir_ui_view.arch_db...")
         try:
