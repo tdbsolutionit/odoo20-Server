@@ -37,6 +37,7 @@ class IrAttachment(models.Model):
         readonly=True,
         index=True,
         tracking=True,
+        copy=False,
         help="Engineer currently holding exclusive Check-in rights."
     )
     is_key_holder = fields.Boolean(
@@ -54,6 +55,7 @@ class IrAttachment(models.Model):
         [
             ('unlocked', 'Unlocked'),
             ('locked', 'Locked (Key held)'),
+            ('frozen', 'Frozen (Released)'),
         ],
         string="Lock State",
         compute="_compute_lock_state",
@@ -132,11 +134,16 @@ class IrAttachment(models.Model):
         for doc in self:
             doc.is_checked_out_by_me = any(co.userid.id == self.env.uid for co in doc.checkout_ids)
 
-    @api.depends('checkout_ids', 'key_holder_id')
+    @api.depends('checkout_ids', 'key_holder_id', 'engineering_state')
     def _compute_lock_state(self):
-        """Tính toán trạng thái Check-out từ model plm.checkout."""
+        """Tính toán trạng thái Check-out / Khóa tài liệu."""
         for doc in self:
-            if doc.checkout_ids:
+            if doc.engineering_state in ('confirmed', 'released', 'obsoleted'):
+                doc.lock_state = 'frozen'
+                doc.locked_user_id = False
+                doc.locked_hostname = False
+                doc.locked_date = False
+            elif doc.checkout_ids:
                 co = doc.checkout_ids[0]
                 doc.lock_state = 'locked'
                 doc.locked_user_id = co.userid
@@ -1608,28 +1615,72 @@ class IrAttachment(models.Model):
         self._check_cad_access_token()
         return super().saveStructure(arguments)
 
+    def _tdb_sync_state_record(self, record, vals):
+        """Ghi trạng thái engineering_state an toàn qua _tdb_internal_write (nếu có tdb_custom_plm) hoặc write chuẩn."""
+        if not record or not record.exists() or not vals:
+            return
+        target = record.sudo().with_context(skip_released_freeze=True, skip_key_holder_check=True, odooPLM=False)
+        if hasattr(target, '_tdb_internal_write'):
+            target._tdb_internal_write(vals)
+        else:
+            target.write(vals)
+
+    def _tdb_sync_linked_components_state(self, state):
+        """Đồng bộ trạng thái engineering_state từ tài liệu CAD sang các Linh kiện liên kết."""
+        if not state:
+            return
+        for doc in self:
+            if not getattr(doc, 'is_plm', False) or not getattr(doc, 'linkedcomponents', False):
+                continue
+            for comp in doc.linkedcomponents:
+                if comp.engineering_state != state:
+                    try:
+                        target_tmpl = comp.product_tmpl_id or comp
+                        self._tdb_sync_state_record(target_tmpl, {'engineering_state': state})
+                    except Exception as e:
+                        _logger.debug(f"[TDB PLM] Sync component state error: {e}")
+
     def _commonWFAction(self, writable, state, check):
-        """Đồng bộ trạng thái linh kiện liên kết và tài liệu con khi tài liệu chuyển trạng thái workflow."""
+        """Đồng bộ trạng thái linh kiện liên kết và tài liệu con khi tài liệu chuyển trạng thái workflow.
+        Khi tài liệu chuyển sang confirmed / released / obsoleted, tự động nhả Key (key_holder_id = False)
+        và dọn bản ghi plm.checkout cho cả tài liệu cha lẫn tài liệu con.
+        """
         res = super()._commonWFAction(writable, state, check)
+        docs_to_release_key = self.env['ir.attachment']
         for doc in self:
             if getattr(doc, 'is_plm', False):
+                if state in ['confirmed', 'released', 'obsoleted']:
+                    docs_to_release_key |= doc
                 # 1. Đồng bộ linh kiện liên kết
-                if hasattr(doc, 'linkedcomponents') and doc.linkedcomponents:
-                    for comp in doc.linkedcomponents:
-                        if comp.engineering_state != state:
-                            try:
-                                comp.sudo().with_context(skip_released_freeze=True, odooPLM=False).write({'engineering_state': state})
-                            except Exception as e:
-                                _logger.debug(f"[TDB PLM] Sync component state on workflow: {e}")
+                doc._tdb_sync_linked_components_state(state)
                 # 2. Đồng bộ các tài liệu con (HiTree) khi cụm cha được xác nhận hoặc ban hành
                 if state in ['confirmed', 'released', 'obsoleted']:
                     child_docs = doc.get_child_documents()
                     for child in child_docs:
+                        docs_to_release_key |= child
+                        child_vals = {}
                         if child.engineering_state != state:
+                            child_vals['engineering_state'] = state
+                        if child.key_holder_id:
+                            child_vals['key_holder_id'] = False
+                        if child_vals:
                             try:
-                                child.sudo().with_context(skip_released_freeze=True, odooPLM=False).write({'engineering_state': state})
+                                self._tdb_sync_state_record(child, child_vals)
                             except Exception as e:
                                 _logger.debug(f"[TDB PLM] Sync child doc state on workflow: {e}")
+                        child._tdb_sync_linked_components_state(state)
+
+        if docs_to_release_key:
+            docs_with_key = docs_to_release_key.filtered(lambda d: d.key_holder_id)
+            if docs_with_key:
+                try:
+                    self._tdb_sync_state_record(docs_with_key, {'key_holder_id': False})
+                except Exception as e:
+                    _logger.debug(f"[TDB PLM] Clear key_holder_id on workflow: {e}")
+            try:
+                self.env['plm.checkout'].sudo().search([('documentid', 'in', docs_to_release_key.ids)]).with_context(skip_error_check=True, skip_checkin_audit=True).unlink()
+            except Exception as e:
+                _logger.debug(f"[TDB PLM] Clear plm.checkout on workflow: {e}")
         return res
 
     @api.model
@@ -1789,7 +1840,25 @@ class IrAttachment(models.Model):
         if self.env.context.get('odooPLM'):
             self._check_cad_access_token()
 
-        return super().write(vals)
+        # Tự động nhả Key khi tài liệu chuyển sang trạng thái khóa (confirmed / released / obsoleted)
+        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted'):
+            vals['key_holder_id'] = False
+
+        res = super().write(vals)
+
+        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted'):
+            new_state = vals['engineering_state']
+            plm_docs = self.filtered(lambda d: getattr(d, 'is_plm', False))
+            if plm_docs:
+                try:
+                    self.env['plm.checkout'].sudo().search([
+                        ('documentid', 'in', plm_docs.ids)
+                    ]).with_context(skip_error_check=True, skip_checkin_audit=True).unlink()
+                except Exception as e:
+                    _logger.debug(f"[TDB PLM] Clear plm.checkout on write state: {e}")
+                plm_docs._tdb_sync_linked_components_state(new_state)
+
+        return res
 
     # =========================================================================
     # 7. CHUẨN HÓA NHẬT KÝ CHATTER CHO CHECK-OUT & CHECK-IN
@@ -1903,11 +1972,16 @@ class IrAttachment(models.Model):
             if hasattr(Product, "engineering_revision"):
                 prod_vals["engineering_revision"] = self.engineering_revision or 0
             if hasattr(Product, "engineering_state"):
-                prod_vals["engineering_state"] = self.engineering_state or "draft"
+                prod_vals["engineering_state"] = "draft"
             if self.preview:
                 prod_vals["image_1920"] = self.preview
 
             product = Product.create(prod_vals)
+            if self.engineering_state and self.engineering_state != "draft" and hasattr(product, "engineering_state"):
+                try:
+                    self._tdb_sync_state_record(product.product_tmpl_id or product, {"engineering_state": self.engineering_state})
+                except Exception as e:
+                    _logger.debug(f"[TDB PLM] Không thể đồng bộ engineering_state cho sản phẩm mới: {e}")
 
         # 4. Thiết lập liên kết 2 chiều vào linkedcomponents
         if product not in self.linkedcomponents:
@@ -1955,7 +2029,7 @@ class IrAttachment(models.Model):
         bom_vals = {
             "product_tmpl_id": parent_product.product_tmpl_id.id,
             "product_id": parent_product.id,
-            "product_qty": 1.0,
+            "product_qty": 1,
             "type": "normal",
             "source_id": self.id,
             "code": self.engineering_code or self.name,
@@ -1982,10 +2056,10 @@ class IrAttachment(models.Model):
                 components[child_prod.id] = {
                     "product": child_prod,
                     "source_doc": child_doc,
-                    "qty": 1.0,
+                    "qty": 1,
                 }
             else:
-                components[child_prod.id]["qty"] += 1.0
+                components[child_prod.id]["qty"] += 1
 
         if not components:
             raise UserError(_("Không tìm thấy linh kiện con hợp lệ để tạo Định mức vật tư (BOM)."))
@@ -2012,9 +2086,10 @@ class IrAttachment(models.Model):
             existing_line = existing_lines_by_prod.get(child_prod.id) or existing_lines_by_source.get(child_doc.id)
 
             if existing_line and existing_line.exists():
-                # Bảo toàn số lượng thực tế đã có từ trước (SolidWorks Add-in hoặc người dùng tinh chỉnh)
-                # Chỉ lấy số lượng mặc định 1.0 nếu số lượng cũ không hợp lệ hoặc <= 0
-                preserved_qty = existing_line.product_qty if existing_line.product_qty > 0 else item["qty"]
+                # Bảo toàn số lượng thực tế đã có từ trước dưới dạng số nguyên
+                # Chỉ lấy số lượng mặc định 1 nếu số lượng cũ không hợp lệ hoặc <= 0
+                raw_qty = existing_line.product_qty if existing_line.product_qty > 0 else item["qty"]
+                preserved_qty = max(1, int(round(raw_qty)))
                 vals_to_update = {}
                 if existing_line.product_id.id != child_prod.id:
                     vals_to_update["product_id"] = child_prod.id
@@ -2129,3 +2204,113 @@ class IrAttachment(models.Model):
                 "domain": [("id", "in", boms.ids)],
             })
         return action
+
+    # =========================================================================
+    # 9. KẾ THỪA QUAN HỆ THAM CHIẾU PART CON KHI NÂNG REVISION CHO ASSEMBLY
+    # =========================================================================
+    def _inherit_child_relations_from_revision(self, old_doc):
+        """Kế thừa toàn bộ quan hệ tham chiếu con (HiTree, RfTree, LyTree) từ bản Revision cũ
+        sang bản Revision mới (self) mà KHÔNG làm tăng Revision của các Part con.
+        """
+        self.ensure_one()
+        if not old_doc or not old_doc.exists() or old_doc.id == self.id:
+            return 0
+
+        Rel = self.env["ir.attachment.relation"].sudo()
+        old_rels = Rel.search([
+            ("parent_id", "=", old_doc.id),
+            ("link_kind", "in", ["HiTree", "RfTree", "LyTree"]),
+        ])
+        if not old_rels:
+            return 0
+
+        existing_rels = Rel.search([("parent_id", "=", self.id)])
+        existing_keys = {
+            (r.child_id.id, r.link_kind)
+            for r in existing_rels
+            if r.child_id
+        }
+
+        vals_list = []
+        for rel in old_rels:
+            if not rel.child_id or rel.child_id.id == self.id:
+                continue
+            key = (rel.child_id.id, rel.link_kind)
+            if key in existing_keys:
+                continue
+            existing_keys.add(key)
+            vals_list.append({
+                "parent_id": self.id,
+                "child_id": rel.child_id.id,
+                "configuration": rel.configuration,
+                "link_kind": rel.link_kind,
+            })
+
+        if vals_list:
+            Rel.with_context(skip_relation_audit=True).create(vals_list)
+            old_rev_display = old_doc.engineering_revision if old_doc.engineering_revision is not False else 0
+            self.sudo().message_post(
+                body=Markup(
+                    '<p style="margin-bottom: 2px;">'
+                    'Đã kế thừa <strong>%(count)s</strong> liên kết tài liệu tham chiếu từ Revision <strong>%(old_rev)s</strong> '
+                    '(các chi tiết con giữ nguyên Revision hiện tại).'
+                    '</p>'
+                ) % {
+                    "count": len(vals_list),
+                    "old_rev": old_rev_display,
+                }
+            )
+        return len(vals_list)
+
+    @api.model
+    def NewRevision(self, docId=None, newBomDocumentRevision=True):
+        """Kế thừa NewRevision của OdooPLM:
+        - Giữ nguyên khả năng gọi trên singleton (docId=None) và legacy RPC (docId).
+        - Kế thừa toàn bộ quan hệ tham chiếu con từ bản Revision cũ sang bản mới (không tăng Rev Part con).
+        - Đảm bảo key_holder_id trên Revision mới ở trạng thái tự do (False).
+        """
+        if docId is None:
+            self.ensure_one()
+            docId = self.id
+
+        if isinstance(docId, (list, tuple)):
+            source_id = docId[0] if docId else False
+        else:
+            source_id = docId
+
+        old_doc = self.browse(source_id) if source_id else self.browse()
+        if old_doc and old_doc.exists():
+            latest_ids = self.GetLatestIds([(old_doc.engineering_code, old_doc.engineering_revision, False)])
+            if latest_ids:
+                old_doc = self.browse(latest_ids[0])
+
+        res = super().NewRevision(docId, newBomDocumentRevision)
+        new_id = res[0] if isinstance(res, (list, tuple)) and res else False
+        if new_id:
+            new_doc = self.browse(new_id)
+            if new_doc.exists():
+                if new_doc.key_holder_id:
+                    new_doc.sudo().with_context(
+                        skip_released_freeze=True,
+                        skip_key_holder_check=True,
+                        odooPLM=False,
+                    ).write({"key_holder_id": False})
+                if old_doc and old_doc.exists() and old_doc.id != new_doc.id:
+                    new_doc._inherit_child_relations_from_revision(old_doc)
+        return res
+
+    def _new_version(self, extra_values=None):
+        """Kế thừa _new_version (dùng bởi new_version / quy trình ECO của tdb_custom_plm):
+        Đảm bảo kế thừa quan hệ tham chiếu con và làm sạch key_holder_id trên Revision mới.
+        """
+        obj_new = super()._new_version(extra_values=extra_values)
+        if obj_new and obj_new.exists():
+            if obj_new.key_holder_id:
+                obj_new.sudo().with_context(
+                    skip_released_freeze=True,
+                    skip_key_holder_check=True,
+                    odooPLM=False,
+                ).write({"key_holder_id": False})
+            if self.id != obj_new.id:
+                obj_new._inherit_child_relations_from_revision(self)
+        return obj_new

@@ -78,6 +78,7 @@
                        widget="badge"
                        decoration-danger="lock_state == 'locked'"
                        decoration-success="lock_state == 'unlocked'"
+                       decoration-info="lock_state == 'frozen'"
                        string="Status"
                        optional="show"/>
                 <button name="action_open_transfer_key_wizard"

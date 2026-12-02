@@ -3106,6 +3106,11 @@ msgid "Locked (Key held)"
 msgstr "Đã khóa (Đang giữ Key)"
 
 #. module: tdb_plm_custom
+#: model:ir.model.fields.selection,name:tdb_plm_custom.selection__ir_attachment__lock_state__frozen
+msgid "Frozen (Released)"
+msgstr "Đã đóng băng"
+
+#. module: tdb_plm_custom
 #: model_terms:ir.ui.view,arch_db:tdb_plm_custom.plm_ir_attachment_search_inherit_tdb
 #: model:ir.model.fields.selection,name:tdb_plm_custom.selection__ir_attachment__lock_state__unlocked
 msgid "Unlocked"

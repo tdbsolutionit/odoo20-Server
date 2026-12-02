@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- Kế thừa Form View mrp.bom: Thêm nút So sánh BOM trên Header (HT-3.2) -->
+    <!-- Kế thừa Form View mrp.bom: Thêm nút So sánh BOM trên Header (HT-3.2) & Hiển thị số lượng dạng số nguyên -->
     <record id="view_mrp_bom_form_inherit_diff" model="ir.ui.view">
         <field name="name">mrp.bom.form.inherit.diff</field>
         <field name="model">mrp.bom</field>
@@ -15,6 +15,13 @@
                             class="btn-secondary"
                             icon="fa-balance-scale"/>
                 </header>
+            </xpath>
+            <!-- Định dạng số lượng thành số nguyên trên BOM Header và bảng Linh kiện -->
+            <xpath expr="//div[@class='o_row']//field[@name='product_qty']" position="attributes">
+                <attribute name="options">{'digits': [16, 0]}</attribute>
+            </xpath>
+            <xpath expr="//field[@name='bom_line_ids']//list//field[@name='product_qty']" position="attributes">
+                <attribute name="options">{'digits': [16, 0]}</attribute>
             </xpath>
         </field>
     </record>
