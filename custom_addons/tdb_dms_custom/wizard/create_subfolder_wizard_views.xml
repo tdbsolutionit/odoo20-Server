@@ -14,9 +14,12 @@
                     </div>
                     <group>
                         <group>
-                            <field name="parent_id" options="{'no_create': True, 'no_open': True}" />
+                            <field name="parent_id" options="{'no_create': True, 'no_open': True}"
+                                   readonly="context.get('dms_create_subfolder_from_files')"/>
                             <field name="can_manage_download_setting" invisible="1" />
-                            <field name="default_allow_download" widget="boolean_toggle" readonly="not can_manage_download_setting" help="Nếu bật: file tải lên thư mục này mặc định cho phép tải về. Nếu tắt: mặc định bị khóa tải về." />
+                            <field name="default_allow_download" widget="boolean_toggle" readonly="not can_manage_download_setting"
+                                   invisible="context.get('dms_create_subfolder_from_files')"
+                                   help="Nếu bật: file tải lên thư mục này mặc định cho phép tải về. Nếu tắt: mặc định bị khóa tải về." />
                         </group>
                     </group>
                 </sheet>

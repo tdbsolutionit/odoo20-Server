@@ -44,17 +44,19 @@ class DmsCreateSubfolderWizard(models.TransientModel):
     def action_create_subfolder(self):
         self.ensure_one()
         parent = self.parent_id
-        user = self.env.user
-        is_admin = user._is_superuser() or user.has_group("base.group_system")
-
-        if not is_admin and not parent.permission_create:
-            raise AccessError(_("Bạn không có quyền tạo thư mục con trong phòng ban '%s'!") % parent.name)
+        if not parent or not parent.can_create_subfolder():
+            raise AccessError(_("Bạn không có quyền tạo thư mục con ở đây."))
+        name = (self.name or "").strip()
+        if not name:
+            raise UserError(_("Hãy nhập tên thư mục."))
 
         # Nếu không có quyền quản lý cấu hình tải về thì kế thừa nguyên vẹn từ thư mục cha
-        allow_dl = self.default_allow_download if self.can_manage_download_setting else parent.default_allow_download
+        allow_dl = parent.default_allow_download
+        if self.can_manage_download_setting and not self.env.context.get("dms_create_subfolder_from_files"):
+            allow_dl = self.default_allow_download
 
         new_dir = self.env["dms.directory"].create({
-            "name": self.name.strip(),
+            "name": name,
             "parent_id": parent.id,
             "storage_id": parent.storage_id.id,
             "default_allow_download": allow_dl,
@@ -71,6 +73,7 @@ class DmsCreateSubfolderWizard(models.TransientModel):
                 "sticky": False,
                 "next": {
                     "type": "ir.actions.act_window_close",
+                    "infos": {"dms_subfolder_created": True},
                 },
             },
         }

@@ -276,7 +276,8 @@ class ReviewWorkflow(models.AbstractModel):
                  _('Assigned to: %s', user.display_name),
                  _('Due date: %s', format_date(self.env, deadline))]
         if reason:
-            lines.append(_('Reason / instructions: %s', reason))
+            lines.append(self.env._('Review note: %s', reason) if kind == 'review'
+                         else self.env._('Reason / instructions: %s', reason))
         lines.append(_('Next step: %s', _('Verify the returned work before completing or returning your redo task.')
                        if returned else actions[kind]))
         return lines
@@ -317,7 +318,8 @@ class ReviewWorkflow(models.AbstractModel):
         if event.get('deadline'):
             lines.append(_('Due date: %s', format_date(self.env, event['deadline'])))
         if reason:
-            lines.append(_('Reason / instructions: %s', reason))
+            lines.append(_('Review note: %s', reason) if decision == 'submitted_for_review'
+                         else _('Reason / instructions: %s', reason))
         self.message_post(body=self._tdb_detail_body(lines), subtype_xmlid='mail.mt_note')
 
     def _tdb_close_activity(self, feedback):
@@ -391,7 +393,8 @@ class ReviewWorkflow(models.AbstractModel):
                 activity.action_notify()
         return activity
 
-    def _tdb_start_review(self, reviewer, new_round=True):
+    def _tdb_start_review(self, reviewer, new_round=True, note=None):
+        note = note.strip() if isinstance(note, str) else None
         self._tdb_refuse_checked_out()
         reviewer = self._tdb_validate_reviewer(reviewer)
         self._tdb_internal_write({
@@ -403,8 +406,8 @@ class ReviewWorkflow(models.AbstractModel):
             'tdb_manager_approved_by': False, 'tdb_manager_approved_at': False,
             'tdb_admin_approved_by': False, 'tdb_admin_approved_at': False,
         })
-        activity = self._tdb_open_activity('review', reviewer)
-        self._tdb_history_event('submitted_for_review', extra={
+        activity = self._tdb_open_activity('review', reviewer, reason=note)
+        self._tdb_history_event('submitted_for_review', reason=note, extra={
             'reviewer_id': reviewer.id, 'reviewer_level': review_level(reviewer), 'activity_id': activity.id,
         }, new_round=new_round)
 
@@ -503,7 +506,7 @@ class ReviewWorkflow(models.AbstractModel):
         result = super().write(vals)
         for record, previous in transitions:
             if state == 'confirmed':
-                record._tdb_start_review(record.tdb_reviewer_id)
+                record._tdb_start_review(record.tdb_reviewer_id, note=record.env.context.get('tdb_review_note'))
             elif state == 'released':
                 record._tdb_close_activity(_('Approved and released'))
                 record._tdb_internal_write({
@@ -571,7 +574,7 @@ class ReviewWorkflow(models.AbstractModel):
         action['name'] = _('Approve and Submit to Level 3')
         return action
 
-    def _tdb_approve_and_submit(self, reviewer, deadline=None):
+    def _tdb_approve_and_submit(self, reviewer, deadline=None, note=None):
         self._tdb_lock()
         self.ensure_one()
         self._tdb_check_review_actor()
@@ -579,10 +582,10 @@ class ReviewWorkflow(models.AbstractModel):
             raise UserError(_('Level 2 must select a Level 3 reviewer before approving.'))
         self._tdb_validate_reviewer(reviewer)
         self.action_tdb_approve()
-        self._tdb_forward(reviewer, deadline)
+        self._tdb_forward(reviewer, deadline, note=note)
         return True
 
-    def _tdb_forward(self, reviewer, deadline=None):
+    def _tdb_forward(self, reviewer, deadline=None, note=None):
         self._tdb_lock()
         self.ensure_one()
         if (self.tdb_review_stage != 'forward' or self.tdb_forwarder_id != self.env.user
@@ -594,7 +597,7 @@ class ReviewWorkflow(models.AbstractModel):
         self._tdb_close_activity(_('Submitted to higher level'))
         if deadline:
             self._tdb_internal_write({'tdb_review_deadline': deadline})
-        self._tdb_start_review(reviewer, new_round=False)
+        self._tdb_start_review(reviewer, new_round=False, note=note)
         return True
 
     def action_tdb_forward_review(self):
@@ -620,7 +623,7 @@ class ReviewWorkflow(models.AbstractModel):
             action['context']['default_user_id'] = reviewer.id
         return action
 
-    def _tdb_submit_for_review(self, reviewer, deadline):
+    def _tdb_submit_for_review(self, reviewer, deadline, note=None):
         self._tdb_lock()
         self.ensure_one()
         if review_level(self.env.user) not in (1, 2):
@@ -631,7 +634,7 @@ class ReviewWorkflow(models.AbstractModel):
         reviewer = self._tdb_validate_reviewer(reviewer)
         self.write({'tdb_reviewer_id': reviewer.id, 'tdb_review_deadline': deadline})
         record = self.product_variant_id if self._name == 'product.template' else self
-        return record.action_confirm()
+        return record.with_context(tdb_review_note=note).action_confirm()
 
     def _tdb_wizard(self, operation):
         self.check_access('write')
@@ -977,6 +980,7 @@ class TaskWizard(models.TransientModel):
     requester_id = fields.Many2one('res.users', string='Review Request Owner')
     user_id = fields.Many2one('res.users', string='Assign To', required=True)
     reason = fields.Text(string='Reason / Instructions')
+    review_note = fields.Text(string='Review Note')
     date_deadline = fields.Date(default=fields.Date.context_today, required=True)
 
     def action_apply(self):
@@ -992,12 +996,13 @@ class TaskWizard(models.TransientModel):
             return {'type': 'ir.actions.act_window_close'}
         records.ensure_one()
         record = records
+        note = self.review_note
         if self.operation == 'submit':
-            record._tdb_submit_for_review(self.user_id, self.date_deadline)
+            record._tdb_submit_for_review(self.user_id, self.date_deadline, note=note)
         elif self.operation == 'approve_forward':
-            record._tdb_approve_and_submit(self.user_id, self.date_deadline)
+            record._tdb_approve_and_submit(self.user_id, self.date_deadline, note=note)
         elif self.operation == 'forward':
-            record._tdb_forward(self.user_id, self.date_deadline)
+            record._tdb_forward(self.user_id, self.date_deadline, note=note)
         elif self.operation == 'reject':
             record._tdb_reject_recursive(self.reason, self.user_id, self.date_deadline)
         elif self.operation == 'delegate':

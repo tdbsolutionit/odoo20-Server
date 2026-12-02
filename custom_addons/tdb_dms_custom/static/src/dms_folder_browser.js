@@ -1,8 +1,10 @@
-import { Component, t, useProps } from "@odoo/owl";
+import { Component, onWillStart, proxy, t, useProps } from "@odoo/owl";
+import { FileKanbanController } from "@dms/js/views/file_kanban_controller.esm";
 import { FileKanbanRenderer } from "@dms/js/views/file_kanban_renderer.esm";
+import { FileListController } from "@dms/js/views/file_list_controller.esm";
 import { FileListRenderer } from "@dms/js/views/file_list_renderer.esm";
 import { patch } from "@web/core/utils/patch";
-import { useBus } from "@web/core/utils/hooks";
+import { useBus, useService } from "@web/core/utils/hooks";
 import { render } from "@web/owl2/utils";
 import { SearchModel } from "@web/search/search_model";
 
@@ -15,6 +17,71 @@ function getDirectorySection(searchModel) {
     return searchModel.getSections(
         (section) => section.type === "category" && section.fieldName === "directory_id"
     )[0];
+}
+
+class NewFolderButton extends Component {
+    static template = "tdb_dms_custom.NewFolderButton";
+    props = useProps({});
+
+    setup() {
+        this.orm = useService("orm");
+        this.action = useService("action");
+        this.searchModel = this.env.searchModel;
+        this.state = proxy({ allowedDirectoryId: false, opening: false });
+        onWillStart(() => this.updatePermission());
+        useBus(this.searchModel, "update", () => this.updatePermission());
+    }
+
+    get directoryId() {
+        return getDirectorySection(this.searchModel)?.activeValueId || false;
+    }
+
+    async updatePermission() {
+        await this.searchModel.sectionsPromise;
+        const directoryId = this.directoryId;
+        if (directoryId === this.checkedDirectoryId) {
+            return;
+        }
+        this.checkedDirectoryId = directoryId;
+        this.state.allowedDirectoryId = false;
+        const allowed = directoryId && await this.orm.call("dms.directory", "can_create_subfolder", [[directoryId]]);
+        if (allowed && this.directoryId === directoryId) {
+            this.state.allowedDirectoryId = directoryId;
+        }
+    }
+
+    async openWizard() {
+        const directoryId = this.directoryId;
+        if (!directoryId || directoryId !== this.state.allowedDirectoryId || this.state.opening) {
+            return;
+        }
+        this.state.opening = true;
+        try {
+            const action = await this.orm.call(
+                "dms.directory", "action_open_create_subfolder_wizard", [[directoryId]], { from_files: true }
+            );
+            await this.action.doAction(action, {
+                onClose: async (info) => {
+                    if (info?.dms_subfolder_created) {
+                        this.searchModel.searchPanelInfo.shouldReload = true;
+                        await this.searchModel._notify();
+                        await this.searchModel.sectionsPromise;
+                    }
+                },
+            });
+        } finally {
+            this.state.opening = false;
+        }
+    }
+}
+
+for (const Controller of [FileKanbanController, FileListController]) {
+    patch(Controller, { components: { ...Controller.components, TdbNewFolderButton: NewFolderButton } });
+    patch(Controller.prototype, {
+        get showTdbNewFolderButton() {
+            return isFolderBrowser(this.env.searchModel);
+        },
+    });
 }
 
 class FolderBrowser extends Component {

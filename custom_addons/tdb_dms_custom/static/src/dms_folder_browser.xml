@@ -1,5 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <templates xml:space="preserve">
+    <t t-name="tdb_dms_custom.NewFolderButton">
+        <button t-if="this.state.allowedDirectoryId" type="button" class="btn btn-secondary mx-1"
+                t-att-disabled="this.state.opening" t-on-click="this.openWizard">
+            <i class="fa fa-folder-o me-1" aria-hidden="true"/>Thư mục mới
+        </button>
+    </t>
+    <t t-inherit="dms.ListButtons" t-inherit-mode="extension">
+        <xpath expr="//input[@name='ufile']" position="before">
+            <TdbNewFolderButton t-if="this.showTdbNewFolderButton"/>
+        </xpath>
+    </t>
+    <t t-inherit="dms.KanbanButtons" t-inherit-mode="extension">
+        <xpath expr="//div[hasclass('o_cp_buttons')]" position="inside">
+            <TdbNewFolderButton t-if="this.showTdbNewFolderButton"/>
+        </xpath>
+    </t>
     <t t-name="tdb_dms_custom.FolderBrowser">
         <t t-if="this.props.columnCount">
             <tr t-if="this.ancestors.length" class="bg-view">
