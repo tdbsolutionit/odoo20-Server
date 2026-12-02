@@ -149,9 +149,33 @@ class DmsDirectory(models.Model):
                     raise AccessError(_("Không thể xóa thư mục Thùng Rác của hệ thống!"))
         return super().unlink()
 
-    def action_open_create_subfolder_wizard(self):
+    def can_create_subfolder(self):
+        self.ensure_one()
+        if not self.browse().has_access("create"):
+            return False
+        domain = [
+            ("id", "=", self.id),
+            ("is_recycle_bin", "=", False),
+            ("company_id", "in", [False, *self.env.companies.ids]),
+        ]
+        if not self._is_dms_admin_or_manager():
+            # A new child uses the selected directory's access groups.
+            group_access = [
+                ("storage_id_inherit_access_from_parent_record", "=", False),
+                ("id", "in", self._get_access_groups_query("create")),
+            ]
+            domain = expression.AND([
+                domain,
+                [("permission_read", "=", True)],
+                expression.OR([group_access, self._get_domain_by_inheritance("create")]),
+            ])
+        return bool(self.search(domain, limit=1))
+
+    def action_open_create_subfolder_wizard(self, from_files=False):
         """Mở wizard tạo thư mục con bên trong thư mục / phòng ban hiện tại."""
         self.ensure_one()
+        if from_files and not self.can_create_subfolder():
+            raise AccessError(_("Bạn không có quyền tạo thư mục con ở đây."))
         return {
             "name": _("Tạo thư mục con trong %s") % self.name,
             "type": "ir.actions.act_window",
@@ -162,6 +186,7 @@ class DmsDirectory(models.Model):
             "context": {
                 "default_parent_id": self.id,
                 "default_default_allow_download": self.default_allow_download,
+                "dms_create_subfolder_from_files": from_files,
             },
         }
 

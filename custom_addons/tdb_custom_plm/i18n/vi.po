@@ -79,6 +79,13 @@ msgstr "Lý do / hướng dẫn: %s"
 #. module: tdb_custom_plm
 #. odoo-python
 #: code:addons/tdb_custom_plm/models/review_workflow.py:0
+#, python-format
+msgid "Review note: %s"
+msgstr "Ghi chú duyệt: %s"
+
+#. module: tdb_custom_plm
+#. odoo-python
+#: code:addons/tdb_custom_plm/models/review_workflow.py:0
 msgid "Next step: %s"
 msgstr "Bước tiếp theo: %s"
 
@@ -1021,6 +1028,11 @@ msgstr "Lý do"
 #: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_task_wizard__reason
 msgid "Reason / Instructions"
 msgstr "Lý do / Hướng dẫn"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_task_wizard__review_note
+msgid "Review Note"
+msgstr "Ghi chú duyệt"
 
 #. module: tdb_custom_plm
 #. odoo-python

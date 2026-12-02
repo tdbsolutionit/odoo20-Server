@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="tdb_dms_custom.NewFolderButton">
+        <button t-if="this.state.allowedDirectoryId" type="button" class="btn btn-secondary mx-1"
+                t-att-disabled="this.state.opening" t-on-click="this.openWizard">
+            <i class="fa fa-folder-o me-1" aria-hidden="true"/>Thư mục mới
+        </button>
+    </t>
+    <t t-inherit="dms.ListButtons" t-inherit-mode="extension">
+        <xpath expr="//input[@name='ufile']" position="before">
+            <TdbNewFolderButton t-if="this.showTdbNewFolderButton"/>
+        </xpath>
+    </t>
+    <t t-inherit="dms.KanbanButtons" t-inherit-mode="extension">
+        <xpath expr="//div[hasclass('o_cp_buttons')]" position="inside">
+            <TdbNewFolderButton t-if="this.showTdbNewFolderButton"/>
+        </xpath>
+    </t>
+    <t t-name="tdb_dms_custom.FolderBrowser">
+        <t t-if="this.props.columnCount">
+            <tr t-if="this.ancestors.length" class="bg-view">
+                <td t-att-colspan="this.props.columnCount">
+                    <t t-call="tdb_dms_custom.FolderPath"/>
+                </td>
+            </tr>
+            <tr t-foreach="this.folders" t-as="folder" t-key="folder.id">
+                <td t-att-colspan="this.props.columnCount" class="p-0">
+                    <button type="button" class="btn btn-link w-100 text-start text-body text-decoration-none ps-4 py-2"
+                            t-on-click="() => this.openFolder(folder.id)">
+                        <i class="fa fa-folder text-warning me-2" aria-hidden="true"/>
+                        <span t-esc="folder.display_name"/>
+                    </button>
+                </td>
+            </tr>
+        </t>
+        <section t-elif="this.section" class="px-3 py-2 bg-view border-bottom flex-shrink-0">
+            <t t-call="tdb_dms_custom.FolderPath"/>
+            <div t-if="this.folders.length" class="d-flex flex-wrap gap-2">
+                <button t-foreach="this.folders" t-as="folder" t-key="folder.id" type="button"
+                        class="btn btn-outline-secondary d-flex align-items-center gap-2 text-start"
+                        t-on-click="() => this.openFolder(folder.id)">
+                    <i class="fa fa-folder text-warning" aria-hidden="true"/>
+                    <span class="text-break" t-esc="folder.display_name"/>
+                </button>
+            </div>
+        </section>
+    </t>
+    <t t-name="tdb_dms_custom.FolderPath">
+            <nav t-if="this.ancestors.length" class="d-flex flex-wrap align-items-center mb-2" aria-label="Đường dẫn thư mục">
+                <button type="button" class="btn btn-link px-1" t-on-click="() => this.openFolder(false)">Tất cả</button>
+                <t t-foreach="this.ancestors" t-as="folder" t-key="folder.id">
+                    <span aria-hidden="true">›</span>
+                    <span t-if="folder_last" class="px-1 fw-semibold" aria-current="location" t-esc="folder.display_name"/>
+                    <button t-else="" type="button" class="btn btn-link px-1" t-on-click="() => this.openFolder(folder.id)" t-esc="folder.display_name"/>
+                </t>
+            </nav>
+    </t>
+    <t t-inherit="dms.KanbanRenderer" t-inherit-mode="extension">
+        <xpath expr="//div[hasclass('o_kanban_renderer')]" position="before">
+            <TdbFolderBrowser t-if="this.showTdbFolderBrowser" searchModel="this.env.searchModel"/>
+        </xpath>
+    </t>
+    <t t-inherit="dms.ListRenderer" t-inherit-mode="extension">
+        <xpath expr="//tbody[hasclass('ui-sortable')]/t[@t-call]" position="before">
+            <TdbFolderBrowser t-if="this.showTdbFolderBrowser" searchModel="this.env.searchModel" columnCount="this.nbCols"/>
+        </xpath>
+    </t>
+</templates>
