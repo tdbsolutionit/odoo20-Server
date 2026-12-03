@@ -24,6 +24,8 @@ Module tùy biến DMS cho TDB Solution:
     ],
     'assets': {
         'web.assets_backend': [
+            'tdb_dms_custom/static/src/dms_file_preview.js',
+            'tdb_dms_custom/static/src/dms_file_preview.xml',
             'tdb_dms_custom/static/src/scss/dms_preview.scss',
         ],
     },
