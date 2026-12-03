@@ -249,6 +249,7 @@ def _run_upgrade():
 
         # Nâng cấp các module đã cài đặt theo đúng thứ tự phụ thuộc
         upgrade_modules = [
+            'dms',
             'plm',
             'plm_project',
             'plm_project_link',
@@ -257,10 +258,13 @@ def _run_upgrade():
             'tdb_dms_custom',
             'custom_home_menu',
         ]
+        critical_upgrades = {'dms', 'tdb_dms_custom', 'tdb_plm_custom'}
         for mod_name in upgrade_modules:
             mod = env['ir.module.module'].search([('name', '=', mod_name)], limit=1)
             if mod_name == 'tdb_plm_custom' and (not mod or mod.state != 'installed'):
                 raise RuntimeError("Module tdb_plm_custom chưa được cài trên database đích.")
+            if mod_name in {'dms', 'tdb_dms_custom'} and (not mod or mod.state != 'installed'):
+                print(f"  [Bỏ qua] Module '{mod_name}' chưa được cài trên database đích.")
             if mod and mod.state == 'installed':
                 print(f"  * Đang nâng cấp module '{mod_name}'...")
                 try:
@@ -269,8 +273,8 @@ def _run_upgrade():
                     print(f"  [OK] Nâng cấp module '{mod_name}' thành công!")
                 except Exception as e:
                     cr.rollback()
-                    if mod_name == 'tdb_plm_custom':
-                        raise RuntimeError("Không nâng cấp được tdb_plm_custom.") from e
+                    if mod_name in critical_upgrades:
+                        raise RuntimeError(f"Không nâng cấp được {mod_name}.") from e
                     print(f"  [Lỗi nâng cấp {mod_name}]: {e}")
 
         # Bước 3.0b: Tự động cấp đủ quyền mới (PLM Project & Reviewer/Confirm) cho Administrator (user ID 2)
