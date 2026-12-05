@@ -225,18 +225,7 @@ class IrAttachment(models.Model):
     @api.depends("history_ids")
     def _compute_history_count(self):
         for doc in self:
-            count = len(doc.history_ids)
-            # Tự động tạo snapshot v1 nếu tài liệu đã có file gốc nhưng chưa có lịch sử
-            if count == 0 and doc.is_plm and (doc.raw or (doc.file_size and doc.file_size > 0)):
-                try:
-                    doc._create_document_history_snapshot(
-                        description=_("Bản vẽ gốc ban đầu"),
-                        user_id=doc.create_uid or self.env.user
-                    )
-                    count = len(doc.history_ids)
-                except Exception as e:
-                    _logger.warning(f"[TDB PLM] Lỗi tự động tạo snapshot ban đầu: {e}")
-            doc.history_count = count
+            doc.history_count = len(doc.history_ids)
 
     def action_view_file_history(self):
         """Mở danh sách lịch sử phiên bản của tài liệu hiện tại."""
