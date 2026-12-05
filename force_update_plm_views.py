@@ -308,18 +308,19 @@ def _run_upgrade():
         try:
             released_docs = env['ir.attachment'].sudo().search([
                 ('is_plm', '=', True),
-                ('engineering_state', 'in', ['confirmed', 'released', 'obsoleted']),
+                ('engineering_state', 'in', ['confirmed', 'released', 'obsoleted', 'undermodify']),
             ])
             docs_with_key = released_docs.filtered(lambda d: d.key_holder_id)
             if docs_with_key:
                 docs_with_key.with_context(skip_released_freeze=True, skip_key_holder_check=True, odooPLM=False).write({'key_holder_id': False})
             leftover_co = env['plm.checkout'].sudo().search([
-                ('documentid.engineering_state', 'in', ['confirmed', 'released', 'obsoleted'])
+                ('documentid.is_plm', '=', True),
+                ('documentid.engineering_state', 'in', ['confirmed', 'released', 'obsoleted', 'undermodify']),
             ])
             if leftover_co:
                 leftover_co.with_context(skip_error_check=True, skip_checkin_audit=True).unlink()
             synced_comps = 0
-            for doc in released_docs:
+            for doc in released_docs.filtered(lambda document: document.engineering_state != 'undermodify'):
                 if hasattr(doc, '_tdb_sync_linked_components_state') and doc.linkedcomponents:
                     for comp in doc.linkedcomponents:
                         if comp.engineering_state != doc.engineering_state:
@@ -663,7 +664,14 @@ def _verify_plm_history_upgrade(env):
         raise RuntimeError("Thiếu trường Force Unlock trong lịch sử PLM sau nâng cấp.")
 
     access = env['ir.access'].search([('model_id.model', '=', history._name)])
-    if not access or any(rule.operation != 'r' for rule in access):
+    group_ids = {
+        env.ref(xmlid).id for xmlid in (
+            'plm.group_plm_view_user',
+            'plm.group_plm_integration_user',
+            'plm.group_plm_admin',
+        )
+    }
+    if any(rule.operation != 'r' for rule in access) or not group_ids.issubset(access.group_id.ids):
         raise RuntimeError("Quyền lịch sử PLM chưa được cập nhật thành chỉ đọc.")
     print("  [OK] Đã kiểm tra trường Force Unlock và quyền chỉ đọc của lịch sử PLM.")
 

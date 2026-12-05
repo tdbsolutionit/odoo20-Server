@@ -6,7 +6,6 @@ Controller kế thừa và mở rộng OdooPLM UploadDocument:
 - Lưu thông tin máy trạm CAD vào model plm.desktop.token.
 - Tự động chặn và từ chối kết nối (403/401) nếu máy trạm CAD đã bị thu hồi quyền từ xa.
 """
-import base64
 import io
 import logging
 import mimetypes
@@ -184,15 +183,12 @@ class TdbPlmUploadDocument(UploadDocument):
             return request.not_found()
 
         raw_bytes = history.get_raw_data()
-
         if not raw_bytes:
-            doc_name = history.file_name or (history.document_id and history.document_id.name) or str(history_id)
-            msg = (
-                f"Tài liệu '{doc_name}' chưa có nội dung tệp CAD vật lý được lưu trữ trên máy chủ Odoo "
-                f"(Dung lượng hiện tại: {history.file_size or 0} bytes). "
-                f"Vui lòng thực hiện Check-in tệp từ máy trạm SolidWorks CAD để cập nhật dữ liệu bản vẽ."
+            return Response(
+                request.env._('Phiên bản lịch sử này không có tệp snapshot đã lưu.'),
+                status=404,
+                content_type='text/plain; charset=utf-8',
             )
-            return Response(msg, status=404, headers={'Content-Type': 'text/plain; charset=utf-8'})
 
         filename = history.get_clean_filename()
         safe_filename = os.path.basename(filename).replace('"', '_').replace('\r', '').replace('\n', '')
@@ -265,11 +261,11 @@ class TdbPlmUploadDocument(UploadDocument):
 
         while queue:
             current_doc = queue.popleft()
-            rels = current_doc.sudo().child_relation_ids.filtered(
+            rels = current_doc.child_relation_ids.filtered(
                 lambda r: r.link_kind in ('HiTree', 'RfTree') and r.child_id
             )
             for rel in rels:
-                child = rel.child_id.with_env(root_doc.env)
+                child = rel.child_id
                 if child.id not in visited_ids and child.has_access('read'):
                     visited_ids.add(child.id)
                     descendants.append(child)
@@ -280,7 +276,7 @@ class TdbPlmUploadDocument(UploadDocument):
         """Lấy dữ liệu nhị phân và tên file CAD chuẩn của chi tiết con (có fallback sang snapshot lịch sử mới nhất)."""
         child_bytes = history._read_attachment_bytes(child_doc)
         if not child_bytes:
-            snap_model = request.env['plm.document.history'].sudo()
+            snap_model = request.env['plm.document.history']
             snaps = snap_model.search(
                 [('document_id', '=', child_doc.id), ('event_type', '=', 'snapshot')],
                 order='version_number desc, id desc',

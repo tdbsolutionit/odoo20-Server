@@ -10,5 +10,6 @@ from . import ir_attachment_relations
 from . import plm_checkout
 from . import plm_desktop_token
 from . import ir_http
+from . import ir_ui_view
 from . import res_users
 from . import mrp_bom

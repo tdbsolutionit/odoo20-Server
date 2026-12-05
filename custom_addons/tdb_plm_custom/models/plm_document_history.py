@@ -17,7 +17,7 @@ import base64
 import logging
 from markupsafe import Markup
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
 _logger = logging.getLogger(__name__)
 
@@ -110,23 +110,13 @@ class PlmDocumentHistory(models.Model):
                 rec.file_size_display = f"{size / (1024 * 1024):.2f} MB"
 
     def write(self, vals):
-        """Bảo vệ tính bất biến (Immutability):
-        Chặn tuyệt đối mọi hành vi chỉnh sửa nội dung tệp hay thông tin lịch sử.
-        Chỉ cho phép cập nhật ghi chú (description) hoặc chạy cơ chế đồng bộ dữ liệu hệ thống (skip_immutability).
-        """
-        allowed_fields = {"description"}
-        if not self.env.context.get("skip_immutability") and any(field not in allowed_fields for field in vals.keys()):
-            raise UserError(
-                _("Lịch sử phiên bản tệp có tính bất biến nhằm đảm bảo tính toàn vẹn kỹ thuật, không thể chỉnh sửa.")
-            )
+        if self and vals:
+            raise AccessError(_("Không thể chỉnh sửa lịch sử phiên bản tài liệu PLM."))
         return super().write(vals)
 
-    def unlink(self):
-        """Bảo vệ lịch sử: Chỉ Quản trị viên PLM hoặc Quản trị hệ thống mới có quyền xóa."""
-        is_admin = self.env.user.has_group("plm.group_plm_admin") or self.env.user.has_group("base.group_system")
-        if not is_admin:
-            raise UserError(_("Chỉ Quản trị viên PLM mới có quyền xóa bản ghi lịch sử phiên bản tài liệu."))
-        return super().unlink()
+    @api.ondelete(at_uninstall=False)
+    def _unlink_except_document_cascade(self):
+        raise AccessError(_("Không thể xóa trực tiếp lịch sử phiên bản tài liệu PLM."))
 
     def init(self):
         """Khởi tạo bảng và chuẩn hóa tên tệp, ghi chú của các bản ghi cũ."""
@@ -285,6 +275,7 @@ class PlmDocumentHistory(models.Model):
         """Read the stored bytes of this snapshot."""
         self.ensure_one()
         self.check_access('read')
+        self.document_id.check_access('read')
         if self.event_type != 'snapshot':
             return b""
         snapshot = self.sudo().datas
@@ -332,6 +323,8 @@ class PlmDocumentHistory(models.Model):
     def action_download_file(self):
         """Cho phép tải trực tiếp file snapshot từ danh sách lịch sử qua endpoint chuyên dụng chống đuôi .bin."""
         self.ensure_one()
+        self.check_access('read')
+        self.document_id.check_access('read')
         if self.event_type != 'snapshot':
             raise UserError(_("Bản ghi sự kiện này không có tệp để tải về."))
         return {
@@ -352,9 +345,11 @@ class PlmDocumentHistory(models.Model):
         4. Ghi nhận nhật ký kiểm toán (Audit Log) vào Chatter và thông báo Client Action thành công.
         """
         self.ensure_one()
+        self.check_access('read')
         doc = self.document_id
         if not doc:
             raise UserError(_("Không tìm thấy tài liệu gốc liên kết với bản ghi lịch sử này."))
+        doc.check_access('write')
 
         raw_bytes = self.get_raw_data()
         if not raw_bytes:
@@ -400,15 +395,16 @@ class PlmDocumentHistory(models.Model):
         }
 
         # Bỏ qua kiểm tra token CAD vì đây là thao tác từ Web
-        # Kích hoạt force_create_snapshot để không bị chặn bởi debounce 10s
         write_ctx = {
             "is_web_operation": True,
-            "force_create_snapshot": True,
         }
-        doc.check_access('write')
         if is_admin:
             doc = doc.sudo().with_context(skip_key_holder_check=True)
         doc.with_context(**write_ctx).write(write_vals)
+        doc._create_document_history_snapshot(
+            description=_("Khôi phục từ phiên bản %s") % old_version_name,
+            user_id=self.env.user,
+        )
 
         # ---------------------------------------------------------------------
         # 4. GHI NHẬN NHẬT KÝ KIỂM TOÁN (AUDIT TRAIL) VÀO CHATTER

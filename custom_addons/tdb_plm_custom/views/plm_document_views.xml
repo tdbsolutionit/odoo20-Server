@@ -86,7 +86,7 @@
                         string="Force Unlock"
                         class="btn btn-sm btn-outline-danger"
                         groups="plm.group_plm_admin"
-                        invisible="not key_holder_id or engineering_state in ['released', 'obsoleted']"/>
+                        invisible="not key_holder_id or engineering_state in ['released', 'obsoleted', 'undermodify']"/>
             </xpath>
         </field>
     </record>
@@ -141,14 +141,14 @@
                         type="object"
                         string="Lock"
                         class="btn-primary"
-                        invisible="key_holder_id or engineering_state in ['confirmed', 'released', 'obsoleted'] or is_parent_frozen == True"/>
+                        invisible="key_holder_id or engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify'] or is_parent_frozen == True"/>
 
                 <!-- Nút Unlock: Hiển thị cho người đang giữ Key khi đang ở draft -->
                 <button name="action_open_transfer_key_wizard"
                         type="object"
                         string="Unlock"
                         class="btn-warning"
-                        invisible="not is_key_holder or engineering_state in ['confirmed', 'released', 'obsoleted'] or is_parent_frozen == True"/>
+                        invisible="not is_key_holder or engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify'] or is_parent_frozen == True"/>
 
                 <!-- Nút Force Unlock: Chỉ Admin mới thấy khi tài liệu có người khác giữ Key khi đang draft -->
                 <button name="action_open_transfer_key_wizard"
@@ -156,21 +156,21 @@
                         string="Force Unlock"
                         class="btn-danger"
                         groups="plm.group_plm_admin"
-                        invisible="not key_holder_id or is_key_holder or engineering_state in ['confirmed', 'released', 'obsoleted'] or is_parent_frozen == True"/>
+                        invisible="not key_holder_id or is_key_holder or engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify'] or is_parent_frozen == True"/>
 
                 <!-- Nút Check-out: Mọi kỹ sư đều có thể bấm khi người đó CHƯA Check-out và tài liệu ở trạng thái Draft -->
                 <button name="action_web_checkout"
                         type="object"
                         string="Check-out"
                         class="btn-secondary"
-                        invisible="is_checked_out_by_me == True or engineering_state in ['confirmed', 'released', 'obsoleted'] or is_parent_frozen == True"/>
+                        invisible="is_checked_out_by_me == True or engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify'] or is_parent_frozen == True"/>
 
                 <!-- Nút Check-in: Chỉ hiển thị cho người đang giữ Key VÀ đã Check-out khi đang ở Draft -->
                 <button name="action_web_checkin"
                         type="object"
                         string="Check-in"
                         class="btn-primary"
-                        invisible="is_checked_out_by_me == False or not is_key_holder or engineering_state in ['confirmed', 'released', 'obsoleted'] or is_parent_frozen == True"/>
+                        invisible="is_checked_out_by_me == False or not is_key_holder or engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify'] or is_parent_frozen == True"/>
 
                 <!-- Nút Hủy Check-out: Cho phép người dùng hiện tại hủy phiên Check-out của mình -->
                 <button name="action_web_undo_checkout"
@@ -185,7 +185,7 @@
                         type="object"
                         string="Upload PDF"
                         class="btn-outline-primary"
-                        invisible="document_type != '2d' or engineering_state in ['released', 'obsoleted']"
+                        invisible="document_type != '2d' or engineering_state in ['released', 'obsoleted', 'undermodify']"
                         title="Upload technical printout PDF for this drawing"/>
 
                 <!-- Nút Xem trước Bản in PDF kỹ thuật (Popup Modal) -->
@@ -226,9 +226,14 @@
                     </div>
                 </div>
 
+                <div class="alert alert-info mb-0 py-2" role="status"
+                     invisible="engineering_state != 'undermodify'">
+                    Revision cũ chỉ dùng để tham chiếu. Mở revision mới để chỉnh sửa.
+                </div>
+
                 <div class="alert alert-info d-flex align-items-center mb-0 py-2 justify-content-between"
                      role="alert"
-                     invisible="not key_holder_id or engineering_state in ['released', 'obsoleted']">
+                     invisible="not key_holder_id or engineering_state in ['released', 'obsoleted', 'undermodify']">
                     <div>
                         <span>Key Holder: </span><field name="key_holder_id" readonly="1" options="{'no_open': True}" class="fw-bold"/>
                         <span class="text-muted ms-2">(Only the key holder is allowed to check in and update drawings)</span>
@@ -240,7 +245,7 @@
                 </div>
                 <div class="alert alert-warning d-flex align-items-center mb-0 py-2 justify-content-between"
                      role="alert"
-                     invisible="key_holder_id or engineering_state in ['released', 'obsoleted']">
+                     invisible="key_holder_id or engineering_state in ['released', 'obsoleted', 'undermodify']">
                     <div>
                         <span>Document Status: </span><span class="fw-bold">No Key Holder</span>
                         <span class="text-muted ms-2">(Click 'Lock' on the toolbar to acquire Key)</span>
@@ -328,7 +333,7 @@
             </xpath>
             <xpath expr="//field[@name='engineering_code']" position="attributes">
                 <attribute name="string">Engineering Code</attribute>
-                <attribute name="readonly">id &gt; 0 or engineering_state in ['released', 'obsoleted']</attribute>
+                <attribute name="readonly">id &gt; 0 or engineering_state in ['released', 'obsoleted', 'undermodify']</attribute>
             </xpath>
             <xpath expr="//field[@name='engineering_revision']" position="attributes">
                 <attribute name="string">Engineering Revision</attribute>
@@ -371,7 +376,7 @@
                        filename="printout_name"
                        widget="binary"
                        string="PDF Printout (Printout Content)"
-                       readonly="engineering_state in ['released', 'obsoleted']"/>
+                       readonly="engineering_state in ['released', 'obsoleted', 'undermodify']"/>
                 <field name="printout_name"
                        string="PDF Printout Name"
                        readonly="1"/>

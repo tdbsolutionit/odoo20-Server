@@ -138,7 +138,7 @@ class IrAttachment(models.Model):
     def _compute_lock_state(self):
         """Tính toán trạng thái Check-out / Khóa tài liệu."""
         for doc in self:
-            if doc.engineering_state in ('confirmed', 'released', 'obsoleted'):
+            if doc.engineering_state in ('confirmed', 'released', 'obsoleted', 'undermodify'):
                 doc.lock_state = 'frozen'
                 doc.locked_user_id = False
                 doc.locked_hostname = False
@@ -155,6 +155,13 @@ class IrAttachment(models.Model):
                 doc.locked_hostname = False
                 doc.locked_date = False
 
+    def _check_not_previous_revision(self):
+        for doc in self.filtered(lambda record: record.is_plm and record.engineering_state == 'undermodify'):
+            raise UserError(_(
+                "Tài liệu '%s' là revision cũ đang ở trạng thái Đang sửa đổi. "
+                "Vui lòng mở revision mới để chỉnh sửa."
+            ) % (doc.name or doc.engineering_code))
+
     def _check_key_holder_permission(self):
         """Kiểm tra quyền giữ Key độc quyền trước khi Check-in:
         Chỉ áp dụng cho tài liệu PLM (is_plm = True).
@@ -164,6 +171,7 @@ class IrAttachment(models.Model):
         Các kỹ sư khác chỉ có quyền Check-out tải file về máy trạm phục vụ tham chiếu.
         Tài liệu đã Ban hành (released/obsoleted) bị khóa tuyệt đối, không được Check-in.
         """
+        self._check_not_previous_revision()
         for doc in self:
             # BẮT BUỘC: Bỏ qua hoàn toàn đối với các tệp đính kèm không phải tài liệu PLM (như favicon.ico, logo, web assets, chatter,...)
             if not getattr(doc, 'is_plm', False):
@@ -217,18 +225,7 @@ class IrAttachment(models.Model):
     @api.depends("history_ids")
     def _compute_history_count(self):
         for doc in self:
-            count = len(doc.history_ids)
-            # Tự động tạo snapshot v1 nếu tài liệu đã có file gốc nhưng chưa có lịch sử
-            if count == 0 and doc.is_plm and (doc.raw or (doc.file_size and doc.file_size > 0)):
-                try:
-                    doc._create_document_history_snapshot(
-                        description=_("Bản vẽ gốc ban đầu"),
-                        user_id=doc.create_uid or self.env.user
-                    )
-                    count = len(doc.history_ids)
-                except Exception as e:
-                    _logger.warning(f"[TDB PLM] Lỗi tự động tạo snapshot ban đầu: {e}")
-            doc.history_count = count
+            doc.history_count = len(doc.history_ids)
 
     def action_view_file_history(self):
         """Mở danh sách lịch sử phiên bản của tài liệu hiện tại."""
@@ -247,35 +244,23 @@ class IrAttachment(models.Model):
         if 'plm.document.history' not in self.env:
             return
         History = self.env['plm.document.history'].sudo()
-        now = fields.Datetime.now()
-
         for doc in self:
+            if not doc.try_lock_for_update(allow_referencing=True):
+                raise UserError(_("Tài liệu đang được cập nhật. Vui lòng thử lại."))
             last_history = History.search(
                 [('document_id', '=', doc.id), ('event_type', '=', 'snapshot')],
                 order='version_number desc, id desc',
                 limit=1
             )
 
-            # Debounce: Bỏ qua tạo snapshot trùng lặp nếu vừa tạo trong vòng 10 giây trước
-            if last_history and last_history.create_date:
-                time_diff = (now - last_history.create_date).total_seconds()
-                if time_diff < 10 and not self.env.context.get('force_create_snapshot'):
-                    _logger.info(f"[TDB PLM] Bỏ qua snapshot trùng lặp (vừa tạo cách đây {time_diff:.1f}s)")
-                    continue
-
             raw_bytes = b""
             snapshot_datas = custom_datas
 
             if not snapshot_datas:
-                if hasattr(History, '_read_attachment_bytes'):
+                if doc.raw:
+                    raw_bytes = bytes(doc.raw)
+                elif hasattr(History, '_read_attachment_bytes'):
                     raw_bytes = History._read_attachment_bytes(doc)
-                if not raw_bytes:
-                    doc_raw = getattr(doc, 'raw', None)
-                    if doc_raw:
-                        try:
-                            raw_bytes = bytes(doc_raw)
-                        except Exception:
-                            raw_bytes = doc_raw if isinstance(doc_raw, bytes) else b""
 
                 if not raw_bytes:
                     db_d = getattr(doc, 'db_datas', None)
@@ -303,6 +288,10 @@ class IrAttachment(models.Model):
                     except Exception:
                         raw_bytes = snapshot_datas.encode()
 
+            if last_history and not self.env.context.get('force_create_snapshot'):
+                previous_bytes = last_history.get_raw_data()
+                if previous_bytes == raw_bytes and (raw_bytes or not doc.file_size):
+                    continue
             size_bytes = len(raw_bytes) if raw_bytes else (doc.file_size or 0)
             next_ver_num = (last_history.version_number + 1) if last_history else 1
             version_str = f"v{next_ver_num}"
@@ -437,11 +426,11 @@ class IrAttachment(models.Model):
         self.ensure_one()
         if not self.id:
             return self.env["mrp.bom"]
-        if self.linkedcomponents:
-            domain = ["|", ("source_id", "=", self.id), ("product_id", "in", self.linkedcomponents.ids)]
-        else:
-            domain = [("source_id", "=", self.id)]
-        return self.env["mrp.bom"].sudo().search(domain)
+        return self.env["mrp.bom"].sudo().search([
+            ("engineering_revision", "=", self.engineering_revision),
+            "|", ("source_id", "=", self.id),
+            "&", ("source_id", "=", False), ("product_id", "in", self.linkedcomponents.ids),
+        ])
 
     @api.depends("linkedcomponents")
     def _compute_bom_info(self):
@@ -1032,7 +1021,7 @@ class IrAttachment(models.Model):
         """Tự động dọn dẹp các bản ghi check-out không hợp lệ của tài liệu đã Ban hành / Chờ duyệt / Lỗi thời."""
         try:
             invalid_co = self.env['plm.checkout'].sudo().search([
-                ('documentid.engineering_state', 'in', ['confirmed', 'released', 'obsoleted'])
+                ('documentid.engineering_state', 'in', ['confirmed', 'released', 'obsoleted', 'undermodify'])
             ])
             if invalid_co:
                 _logger.info(f"[TDB PLM] Tự động giải phóng {len(invalid_co)} bản ghi checkout của tài liệu đã ban hành/chờ duyệt/lỗi thời.")
@@ -1131,6 +1120,7 @@ class IrAttachment(models.Model):
     def action_web_checkout(self):
         """Cho phép kỹ sư bấm Check-out trực tiếp trên Web Browser để lấy file."""
         self.ensure_one()
+        self._check_not_previous_revision()
         if self.is_parent_frozen:
             raise UserError(_(
                 "Tài liệu '%s' thuộc Cụm máy cha '%s' đã ở trạng thái Ban hành / Đóng băng. "
@@ -1184,6 +1174,7 @@ class IrAttachment(models.Model):
             raise UserError(_("Tài liệu đang được cập nhật. Vui lòng thử Check-in lại."))
         self.invalidate_recordset()
 
+        self._check_not_previous_revision()
         checkouts = self.env['plm.checkout'].sudo().search([('documentid', '=', self.id)])
         if self.env.user not in checkouts.userid:
             has_history = self.env['plm.document.history'].sudo().search_count([
@@ -1258,6 +1249,7 @@ class IrAttachment(models.Model):
     def action_lock_key(self):
         """Khóa lấy Key (Lock): Kỹ sư/Quản trị viên nhận quyền giữ Key khi tài liệu chưa có ai giữ Key."""
         self.ensure_one()
+        self._check_not_previous_revision()
         if self.engineering_state in ['released', 'obsoleted']:
             raise UserError(_("Tài liệu '%s' đã ở trạng thái Ban hành (%s). Không thể khóa lấy Key.") % (
                 self.name or self.engineering_code, self.engineering_state
@@ -1285,11 +1277,12 @@ class IrAttachment(models.Model):
 
     def action_force_unlock(self):
         """Phá khóa cưỡng chế / Chuyển giao Key dành cho Quản trị viên PLM hoặc Trưởng phòng."""
-        return self.action_open_transfer_key_wizard()
+        return self.with_context(tdb_force_unlock=True).action_open_transfer_key_wizard()
 
     def action_open_transfer_key_wizard(self):
         """Mở popup chuyển giao quyền giữ Key (Force Unlock cho Admin khi không giữ Key, Unlock cho người giữ Key)."""
         self.ensure_one()
+        self._check_not_previous_revision()
         if self.engineering_state in ['released', 'obsoleted']:
             raise UserError(_("Tài liệu '%s' đã ở trạng thái Ban hành (%s). Không thể chuyển giao hoặc mở khóa Key.") % (
                 self.name or self.engineering_code, self.engineering_state
@@ -1300,11 +1293,12 @@ class IrAttachment(models.Model):
             ))
         is_admin = self.env.user.has_group('plm.group_plm_admin') or self.env.user.has_group('base.group_system') or self.env.is_admin()
         is_holder = (self.key_holder_id == self.env.user)
+        force_unlock = self.env.context.get('tdb_force_unlock', False)
 
-        if not is_admin and not is_holder:
+        if not is_admin and (force_unlock or not is_holder):
             raise UserError(_("Bạn không có quyền chuyển giao hoặc mở khóa Key. Chỉ Quản trị viên PLM hoặc người đang giữ Key mới được phép thực hiện."))
 
-        title = _("Unlock") if is_holder else _("Force Unlock")
+        title = _("Unlock") if is_holder and not force_unlock else _("Force Unlock")
         return {
             'name': title,
             'type': 'ir.actions.act_window',
@@ -1314,7 +1308,7 @@ class IrAttachment(models.Model):
             'context': {
                 'default_document_id': self.id,
                 'default_current_key_holder_id': self.key_holder_id.id if self.key_holder_id else False,
-                'is_holder': is_holder,
+                'tdb_force_unlock': force_unlock,
             }
         }
 
@@ -1406,7 +1400,7 @@ class IrAttachment(models.Model):
         readonly_docs = []
         for doc_vals in (documents or []):
             doc = self._resolve_cad_doc(doc_vals)
-            if doc and doc.engineering_state in ['confirmed', 'released', 'obsoleted']:
+            if doc and doc.engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify']:
                 doc_copy = dict(doc_vals)
                 doc_copy['documentID'] = doc.id
                 doc_copy['hasSaved'] = False
@@ -1432,7 +1426,7 @@ class IrAttachment(models.Model):
         res = super().CheckSaveUpdate(documents, default=default)
         for doc_dict in res:
             doc = self._resolve_cad_doc(doc_dict)
-            if doc and doc.engineering_state in ['confirmed', 'released', 'obsoleted']:
+            if doc and doc.engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify']:
                 doc_dict['hasSaved'] = False
         return res
 
@@ -1661,6 +1655,8 @@ class IrAttachment(models.Model):
                 if state in ['confirmed', 'released', 'obsoleted']:
                     child_docs = doc.get_child_documents()
                     for child in child_docs:
+                        if state == 'confirmed' and child.engineering_state == 'released':
+                            continue
                         docs_to_release_key |= child
                         child_vals = {}
                         if child.engineering_state != state:
@@ -1719,6 +1715,8 @@ class IrAttachment(models.Model):
                     ("is_plm", "=", True)
                 ], order="engineering_revision desc, id desc", limit=1)
 
+        if target_doc:
+            target_doc._check_not_previous_revision()
         if target_doc and target_doc.engineering_state in ['confirmed', 'released', 'obsoleted']:
             state_desc = "Đã ban hành" if target_doc.engineering_state == 'released' else ("Đang chờ duyệt" if target_doc.engineering_state == 'confirmed' else "Lỗi thời")
             raise UserError(_(
@@ -1730,9 +1728,41 @@ class IrAttachment(models.Model):
 
     @api.model
     def saveSingleLevel(self, clientArg):
-        """Chặn lưu bản vẽ đơn cấp khi token hết hạn."""
+        """Lưu tài liệu CAD và giữ nguyên các chi tiết tham chiếu đã đóng băng."""
         self._check_cad_access_token()
+        component_props, document_props, thread_code = clientArg[0]
+        document = self.getDocumentBrws(document_props).filtered('is_plm')
+        if document and document.engineering_state in ('confirmed', 'released', 'obsoleted', 'undermodify'):
+            _, component = self.env['product.product']._resolve_cad_part_revision(component_props)
+            if component and component in document.linkedcomponents and self._is_cad_save_reference(
+                document, thread_code, clientArg[1], clientArg[2],
+            ):
+                return 'jump', component.id, document.id
         return super().saveSingleLevel(clientArg)
+
+    @api.model
+    def _is_cad_save_reference(self, document, thread_code, hostname, pws_path):
+        if not thread_code or not hostname or not pws_path:
+            return False
+        thread_documents = set(self.env['plm.dbthread'].search([
+            ('threadCode', '=', thread_code),
+            ('create_uid', '=', self.env.uid),
+            ('done', '=', False),
+        ]).mapped('documement_name_version'))
+        if f'{document.engineering_code}_{document.engineering_revision}' not in thread_documents:
+            return False
+        parents = self.env['plm.checkout'].search([
+            ('userid', '=', self.env.uid),
+            ('hostname', '=', hostname),
+            ('hostpws', '=', pws_path),
+            ('documentid.is_plm', '=', True),
+            ('documentid.engineering_state', '=', 'draft'),
+        ]).documentid
+        return any(
+            f'{parent.engineering_code}_{parent.engineering_revision}' in thread_documents
+            and document in parent.getDocBomFlatSql()
+            for parent in parents
+        )
 
     @api.model
     def CheckIn2(self, request, default=None, force=False):
@@ -1807,6 +1837,8 @@ class IrAttachment(models.Model):
 
         restricted_fields = {'name', 'engineering_code', 'raw', 'datas', 'db_datas', 'store_fname'}
         attempted_restricted = restricted_fields.intersection(vals.keys())
+        if attempted_restricted or vals.get('key_holder_id') or vals.get('engineering_writable'):
+            self._check_not_previous_revision()
         if attempted_restricted and not (self.env.su and self.env.context.get('skip_released_freeze')):
             for doc in self:
                 if getattr(doc, 'is_plm', False) and doc.engineering_state in ['released', 'obsoleted']:
@@ -1864,12 +1896,12 @@ class IrAttachment(models.Model):
             self._check_cad_access_token()
 
         # Tự động nhả Key khi tài liệu chuyển sang trạng thái khóa (confirmed / released / obsoleted)
-        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted'):
+        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted', 'undermodify'):
             vals['key_holder_id'] = False
 
         res = super().write(vals)
 
-        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted'):
+        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted', 'undermodify'):
             new_state = vals['engineering_state']
             plm_docs = self.filtered(lambda d: getattr(d, 'is_plm', False))
             if plm_docs:
@@ -1879,7 +1911,8 @@ class IrAttachment(models.Model):
                     ]).with_context(skip_error_check=True, skip_checkin_audit=True).unlink()
                 except Exception as e:
                     _logger.debug(f"[TDB PLM] Clear plm.checkout on write state: {e}")
-                plm_docs._tdb_sync_linked_components_state(new_state)
+                if new_state != 'undermodify':
+                    plm_docs._tdb_sync_linked_components_state(new_state)
 
         return res
 
@@ -1946,71 +1979,147 @@ class IrAttachment(models.Model):
                 break
         return name or self.engineering_code or self.name or _("Linh kiện PLM")
 
-    def _get_or_create_related_product(self):
-        """Ánh xạ hoặc khởi tạo sản phẩm product.product từ tài liệu CAD:
-        - Đối soát theo default_code (engineering_code hoặc name hoặc clean_name).
-        - Nếu chưa có, tự động tạo mới product.product chuẩn lưu kho (type='consu', is_storable=True),
-          gán mã kỹ thuật, revision, trạng thái engineering, và thumbnail 3D (image_1920 = self.preview).
-        - Thiết lập liên kết 2 chiều thông qua linkedcomponents (plm_component_document_rel).
-        """
+    def _GetproductDocumentID(self, clientArgs):
+        product, document = super()._GetproductDocumentID(clientArgs)
+        component_attrs, document_attrs = clientArgs
+        document_code = document_attrs.get("engineering_code")
+        if not document and document_code and not document_code.lower().endswith((".sldprt", ".sldasm")):
+            matches = self.search([
+                ("is_plm", "=", True),
+                ("engineering_code", "in", [document_code + ".sldprt", document_code + ".sldasm"]),
+                ("engineering_revision", "=", document_attrs.get("engineering_revision", 0)),
+            ], limit=2)
+            if len(matches) == 1:
+                document = matches
+
+        if not document and document_code:
+            matches = self.search([
+                ("is_plm", "=", True),
+                ("name", "=", document_code),
+                ("engineering_revision", "=", document_attrs.get("engineering_revision", 0)),
+            ], limit=2)
+            if len(matches) == 1:
+                document = matches
+
+        if product or not document:
+            return product, document
+
+        # Legacy SolidWorks can send a Part code without its file extension.
+        # Only use a linked Part at the requested revision, with an unambiguous match.
+        code = component_attrs.get("engineering_code")
+        revision = component_attrs.get("engineering_revision", document.engineering_revision)
+        linked = self.env["product.product"].search([
+            ("id", "in", document.linkedcomponents.ids),
+            ("engineering_revision", "=", revision),
+        ])
+        if code and code != "-":
+            stem = code.casefold()
+            document_codes = {value.casefold() for value in (document.engineering_code, document.name) if value}
+            if stem not in document_codes:
+                linked = linked.filtered(lambda part: any(
+                    value.casefold() in (stem, stem + ".sldprt", stem + ".sldasm")
+                    for value in (part.engineering_code, part.default_code) if value
+                ))
+        if len(linked) == 1:
+            product = linked
+        return product, document
+
+    def _get_or_create_related_product(self, *, keep_draft=False):
+        """Resolve a product at the exact revision of this CAD document."""
         self.ensure_one()
-        # 1. Nếu đã có sản phẩm trong linkedcomponents, kiểm tra đồng bộ ảnh preview và trả về
-        if self.linkedcomponents:
-            product = self.linkedcomponents[0]
-            if self.preview and not product.image_1920:
+        if not self.try_lock_for_update():
+            raise UserError(_("This CAD document is being updated. Please try again."))
+        revision = self.engineering_revision or 0
+        linked_products = self.linkedcomponents.sudo()
+        product = linked_products.filtered(lambda part: part.engineering_revision == revision)[:1]
+        if product:
+            if self.preview and not product.image_1920 and product.engineering_state == "draft":
                 try:
-                    product.sudo().write({"image_1920": self.preview})
+                    product.write({"image_1920": self.preview})
                 except Exception as e:
                     _logger.debug(f"[TDB PLM] Không thể cập nhật ảnh preview sản phẩm: {e}")
             return product
 
         Product = self.env["product.product"].sudo()
         clean_name = self._clean_product_name()
+        linked_product = linked_products[:1]
+        linked_code = linked_product.engineering_code
+        revision_domain = [("engineering_revision", "=", revision)]
         code_candidates = [
             c for c in [self.engineering_code, self.name, clean_name] if c
         ]
 
-        # 2. Tìm kiếm sản phẩm đối soát theo mã kỹ thuật hoặc default_code
-        product = False
-        for code in code_candidates:
-            product = Product.search([("default_code", "=", code)], limit=1)
-            if product:
-                break
-            if hasattr(Product, "engineering_code"):
-                product = Product.search([("engineering_code", "=", code)], limit=1)
+        # CAD filenames can differ from the linked Engineering Part's code.
+        if linked_code and linked_code != "-":
+            product = Product.search(revision_domain + [("engineering_code", "=", linked_code)], limit=1)
+        else:
+            for code in code_candidates:
+                product = Product.search(revision_domain + [
+                    "|", ("engineering_code", "=", code), ("default_code", "=", code),
+                ], limit=1)
                 if product:
                     break
 
         # 3. Nếu chưa có, tạo mới sản phẩm lưu kho chuẩn Odoo 20
         if not product:
-            primary_code = self.engineering_code or self.name or clean_name
+            engineering_code = linked_code if linked_code and linked_code != "-" else self.engineering_code
+            primary_code = engineering_code or clean_name
             prod_vals = {
-                "name": clean_name or primary_code,
-                "default_code": primary_code,
+                "name": linked_product.name or clean_name or primary_code,
+                "default_code": linked_product.default_code or primary_code,
                 "type": "consu",
                 "is_storable": True,
             }
-            if hasattr(Product, "engineering_code") and self.engineering_code:
-                prod_vals["engineering_code"] = self.engineering_code
-            if hasattr(Product, "engineering_revision"):
-                prod_vals["engineering_revision"] = self.engineering_revision or 0
-            if hasattr(Product, "engineering_state"):
-                prod_vals["engineering_state"] = "draft"
+            if engineering_code:
+                prod_vals["engineering_code"] = engineering_code
+            prod_vals.update(engineering_revision=revision, engineering_state="draft")
             if self.preview:
                 prod_vals["image_1920"] = self.preview
 
             product = Product.create(prod_vals)
-            if self.engineering_state and self.engineering_state != "draft" and hasattr(product, "engineering_state"):
+            if not keep_draft and self.engineering_state and self.engineering_state != "draft":
                 try:
                     self._tdb_sync_state_record(product.product_tmpl_id or product, {"engineering_state": self.engineering_state})
                 except Exception as e:
                     _logger.debug(f"[TDB PLM] Không thể đồng bộ engineering_state cho sản phẩm mới: {e}")
 
-        # 4. Thiết lập liên kết 2 chiều vào linkedcomponents
-        if product not in self.linkedcomponents:
-            self.sudo().write({"linkedcomponents": [(4, product.id)]})
+        wrong_revisions = linked_products.filtered(
+            lambda part: part.engineering_code == product.engineering_code
+            and part.engineering_revision != revision
+        )
+        self.sudo().write({"linkedcomponents": [
+            *((3, part.id) for part in wrong_revisions),
+            (4, product.id),
+        ]})
 
         return product
+
+    def _refresh_child_revisions_for_bom(self):
+        """Use the latest revision of each child code in a draft assembly."""
+        self.ensure_one()
+        if self.engineering_state != "draft":
+            return 0
+        Document = self.env["ir.attachment"].sudo()
+        updated = 0
+        for relation in self.child_relation_ids:
+            child = relation.child_id
+            if relation.link_kind == "LyTree" or not child or not child.engineering_code:
+                continue
+            latest = Document.search([
+                ("is_plm", "=", True),
+                ("engineering_code", "=", child.engineering_code),
+                ("engineering_branch_parent_id", "=", False),
+            ], order="engineering_revision desc, id desc", limit=1)
+            if not latest or latest.engineering_revision <= child.engineering_revision:
+                continue
+            if self.child_relation_ids.filtered(
+                lambda other: other.id != relation.id and other.child_id == latest
+                and other.link_kind == relation.link_kind
+            ):
+                continue
+            relation.sudo().with_context(skip_relation_audit=True).write({"child_id": latest.id})
+            updated += 1
+        return updated
 
     def action_sync_cad_bom_to_mrp(self):
         """Tự động hóa 1-Click: Từ Cụm Assembly CAD (3D) đồng bộ toàn bộ Part/Assembly thành
@@ -2030,6 +2139,8 @@ class IrAttachment(models.Model):
                 "Tài liệu '%s' có kiểu là: %s."
             ) % (self.name or self.engineering_code, self.document_type))
 
+        self._refresh_child_revisions_for_bom()
+
         # Lấy các quan hệ chi tiết con (loại bỏ quan hệ bản vẽ 2D LyTree và self-reference)
         child_relations = self.child_relation_ids.filtered(
             lambda r: r.link_kind != "LyTree" and r.child_id and r.child_id.id != self.id
@@ -2041,22 +2152,53 @@ class IrAttachment(models.Model):
             ) % (self.name or self.engineering_code))
 
         # 2. Khởi tạo / Lấy Sản phẩm đại diện Cụm cha
-        parent_product = self._get_or_create_related_product()
+        # A newly mapped parent needs to remain editable until its BOM is reviewed.
+        parent_product = self._get_or_create_related_product(keep_draft=True)
+
+        components = {}
+        for rel in child_relations:
+            child_doc = rel.child_id
+            if not child_doc.exists():
+                continue
+            child_prod = child_doc._get_or_create_related_product()
+            if child_prod.id not in components:
+                components[child_prod.id] = {"product": child_prod, "source_doc": child_doc, "qty": 1}
+            else:
+                components[child_prod.id]["qty"] += 1
+        if not components:
+            raise UserError(_("Không tìm thấy linh kiện con hợp lệ để tạo Định mức vật tư (BOM)."))
 
         # 3. Tìm hoặc Tạo mới BOM Header (mrp.bom)
         Bom = self.env["mrp.bom"].sudo()
-        bom = Bom.search([("source_id", "=", self.id)], limit=1)
-        if not bom and parent_product:
-            bom = Bom.search([("product_id", "=", parent_product.id)], limit=1)
+        product_domain = [("product_id", "=", parent_product.id), ("type", "=", "normal")]
+        source_domain = [("source_id", "=", self.id)]
+        existing_boms = Bom.search(product_domain + source_domain, order="id desc")
+        previous_bom = existing_boms[:1]
+        target_sources = {item["source_doc"].id: item["product"].id for item in components.values()}
+        bom = existing_boms.filtered(lambda candidate: {
+            line.source_id.id: line.product_id.id for line in candidate.bom_line_ids if line.source_id
+        } == target_sources)[:1]
+        if not bom and not previous_bom:
+            bom = Bom.search(product_domain + [("source_id", "=", False)], limit=1)
+        # Use quantities recorded for this CAD source when replacing a BOM
+        # that was mapped to the wrong parent revision. Leave that BOM intact.
+        legacy_bom = previous_bom or Bom.search(source_domain + [
+            ("product_id", "!=", parent_product.id), ("type", "=", "normal"),
+            ("engineering_revision", "!=", self.engineering_revision),
+        ], limit=1) if not bom else Bom.browse()
 
         bom_vals = {
             "product_tmpl_id": parent_product.product_tmpl_id.id,
             "product_id": parent_product.id,
-            "product_qty": 1,
+            "product_qty": max(1, int(round(legacy_bom.product_qty))) if legacy_bom else 1,
             "type": "normal",
             "source_id": self.id,
-            "code": self.engineering_code or self.name,
+            "code": (f"{self.engineering_code or self.name}/BOM-{len(existing_boms) + 1}"
+                     if previous_bom and not bom else self.engineering_code or self.name),
         }
+        if previous_bom and not bom:
+            # Odoo chooses the lower sequence first for the same finished product.
+            bom_vals["sequence"] = previous_bom.sequence - 1
         if not bom:
             bom = Bom.create(bom_vals)
         else:
@@ -2068,25 +2210,6 @@ class IrAttachment(models.Model):
             if update_vals:
                 bom.write(update_vals)
 
-        # 4. Gom nhóm số lượng chi tiết con (Aggregation)
-        components = {}
-        for rel in child_relations:
-            child_doc = rel.child_id
-            if not child_doc.exists():
-                continue
-            child_prod = child_doc._get_or_create_related_product()
-            if child_prod.id not in components:
-                components[child_prod.id] = {
-                    "product": child_prod,
-                    "source_doc": child_doc,
-                    "qty": 1,
-                }
-            else:
-                components[child_prod.id]["qty"] += 1
-
-        if not components:
-            raise UserError(_("Không tìm thấy linh kiện con hợp lệ để tạo Định mức vật tư (BOM)."))
-
         # 5. Cập nhật các dòng định mức (mrp.bom.line):
         # Thu thập các dòng BOM hiện có để bảo toàn số lượng thực tế đã được xác định trước đó
         # (ví dụ: số lượng chính xác 4 bulông, 2 thanh giằng do SolidWorks Add-in Check-in đẩy lên).
@@ -2097,6 +2220,11 @@ class IrAttachment(models.Model):
                 existing_lines_by_prod[line.product_id.id] = line
             if line.source_id:
                 existing_lines_by_source[line.source_id.id] = line
+        legacy_lines_by_source = {line.source_id.id: line for line in legacy_bom.bom_line_ids if line.source_id}
+        legacy_lines_by_code = {
+            line.source_id.engineering_code: line for line in legacy_bom.bom_line_ids
+            if line.source_id and line.source_id.engineering_code
+        }
 
         BomLine = self.env["mrp.bom.line"].sudo().with_context(skip_line_audit=True)
         active_line_ids = set()
@@ -2125,13 +2253,17 @@ class IrAttachment(models.Model):
                 active_line_ids.add(existing_line.id)
             else:
                 # Chi tiết con mới được bổ sung vào cây CAD: tạo mới dòng định mức
+                legacy_line = legacy_lines_by_source.get(child_doc.id) or legacy_lines_by_code.get(child_doc.engineering_code)
                 line_vals = {
                     "bom_id": bom.id,
                     "product_id": child_prod.id,
-                    "product_qty": item["qty"],
+                    "product_qty": max(1, int(round(legacy_line.product_qty)))
+                    if legacy_line and legacy_line.product_qty > 0 else item["qty"],
                     "source_id": child_doc.id,
                     "type": "normal",
                 }
+                if legacy_line:
+                    line_vals.update(itemnum=legacy_line.itemnum, itemlbl=legacy_line.itemlbl, sequence=legacy_line.sequence)
                 if hasattr(BomLine, "uom_id"):
                     line_vals["uom_id"] = child_prod.uom_id.id
                 new_line = BomLine.create(line_vals)
