@@ -259,6 +259,8 @@ def _run_upgrade():
         ]
         for mod_name in upgrade_modules:
             mod = env['ir.module.module'].search([('name', '=', mod_name)], limit=1)
+            if mod_name == 'tdb_plm_custom' and (not mod or mod.state != 'installed'):
+                raise RuntimeError("Module tdb_plm_custom chưa được cài trên database đích.")
             if mod and mod.state == 'installed':
                 print(f"  * Đang nâng cấp module '{mod_name}'...")
                 try:
@@ -267,6 +269,8 @@ def _run_upgrade():
                     print(f"  [OK] Nâng cấp module '{mod_name}' thành công!")
                 except Exception as e:
                     cr.rollback()
+                    if mod_name == 'tdb_plm_custom':
+                        raise RuntimeError("Không nâng cấp được tdb_plm_custom.") from e
                     print(f"  [Lỗi nâng cấp {mod_name}]: {e}")
 
         # Bước 3.0b: Tự động cấp đủ quyền mới (PLM Project & Reviewer/Confirm) cho Administrator (user ID 2)
@@ -300,18 +304,19 @@ def _run_upgrade():
         try:
             released_docs = env['ir.attachment'].sudo().search([
                 ('is_plm', '=', True),
-                ('engineering_state', 'in', ['confirmed', 'released', 'obsoleted']),
+                ('engineering_state', 'in', ['confirmed', 'released', 'obsoleted', 'undermodify']),
             ])
             docs_with_key = released_docs.filtered(lambda d: d.key_holder_id)
             if docs_with_key:
                 docs_with_key.with_context(skip_released_freeze=True, skip_key_holder_check=True, odooPLM=False).write({'key_holder_id': False})
             leftover_co = env['plm.checkout'].sudo().search([
-                ('documentid.engineering_state', 'in', ['confirmed', 'released', 'obsoleted'])
+                ('documentid.is_plm', '=', True),
+                ('documentid.engineering_state', 'in', ['confirmed', 'released', 'obsoleted', 'undermodify']),
             ])
             if leftover_co:
                 leftover_co.with_context(skip_error_check=True, skip_checkin_audit=True).unlink()
             synced_comps = 0
-            for doc in released_docs:
+            for doc in released_docs.filtered(lambda document: document.engineering_state != 'undermodify'):
                 if hasattr(doc, '_tdb_sync_linked_components_state') and doc.linkedcomponents:
                     for comp in doc.linkedcomponents:
                         if comp.engineering_state != doc.engineering_state:
@@ -642,6 +647,28 @@ def _run_upgrade():
             print(f"  [Lưu ý clear cache]: {e}")
 
         cr.commit()
+
+    with Registry(db_name).cursor() as cr:
+        env = odoo.api.Environment(cr, odoo.SUPERUSER_ID, {})
+        _verify_plm_history_upgrade(env)
+
+
+def _verify_plm_history_upgrade(env):
+    history = env['plm.document.history']
+    if not {'event_type', 'previous_key_holder_id'}.issubset(history._fields):
+        raise RuntimeError("Thiếu trường Force Unlock trong lịch sử PLM sau nâng cấp.")
+
+    access = env['ir.access'].search([('model_id.model', '=', history._name)])
+    group_ids = {
+        env.ref(xmlid).id for xmlid in (
+            'plm.group_plm_view_user',
+            'plm.group_plm_integration_user',
+            'plm.group_plm_admin',
+        )
+    }
+    if any(rule.operation != 'r' for rule in access) or not group_ids.issubset(access.group_id.ids):
+        raise RuntimeError("Quyền lịch sử PLM chưa được cập nhật thành chỉ đọc.")
+    print("  [OK] Đã kiểm tra trường Force Unlock và quyền chỉ đọc của lịch sử PLM.")
 
 
 if __name__ == '__main__':
