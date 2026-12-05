@@ -251,7 +251,7 @@ class TdbPlmUploadDocument(UploadDocument):
             )
             for rel in rels:
                 child = rel.child_id
-                if child.id not in visited_ids:
+                if child.id not in visited_ids and child.has_access('read'):
                     visited_ids.add(child.id)
                     descendants.append(child)
                     queue.append(child)
@@ -261,9 +261,9 @@ class TdbPlmUploadDocument(UploadDocument):
         """Lấy dữ liệu nhị phân và tên file CAD chuẩn của chi tiết con (có fallback sang snapshot lịch sử mới nhất)."""
         child_bytes = history._read_attachment_bytes(child_doc)
         if not child_bytes:
-            snap_model = request.env['plm.document.history'].sudo()
+            snap_model = request.env['plm.document.history']
             snaps = snap_model.search(
-                [('document_id', '=', child_doc.id)],
+                [('document_id', '=', child_doc.id), ('event_type', '=', 'snapshot')],
                 order='version_number desc, id desc',
             )
             for snap in snaps:

@@ -22,7 +22,9 @@ import odoo.service.model
 import odoo.service.common
 from odoo import api, fields
 from odoo.http import router
+from odoo.http import request
 from odoo.exceptions import UserError, AccessDenied
+from ..models.ir_ui_view import legacy_cad_view_lookup
 
 _logger = logging.getLogger(__name__)
 
@@ -247,6 +249,21 @@ def _cad_dispatch_rpc(service_name, method, params):
             return odoo.release.version
         elif method == 'server_environment':
             return 'production'
+
+    if (
+        service_name == 'object'
+        and method in ('execute', 'execute_kw')
+        and len(params) >= 5
+        and tuple(params[3:5]) == ('ir.ui.view', 'search')
+        and request
+        and request.httprequest.path in ('/xmlrpc/object', '/xmlrpc/2/object')
+    ):
+        # Core clears the HTTP request before invoking the authenticated model method.
+        marker = legacy_cad_view_lookup.set(True)
+        try:
+            return _original_dispatch_rpc(service_name, method, params)
+        finally:
+            legacy_cad_view_lookup.reset(marker)
 
     return _original_dispatch_rpc(service_name, method, params)
 
