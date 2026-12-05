@@ -14,7 +14,9 @@ import os
 import urllib.parse
 import zipfile
 from collections import deque
+from odoo.exceptions import AccessDenied
 from odoo.http import route, request, Response
+from odoo.http.session import authenticate, save_session
 from odoo.addons.plm.controllers.main import UploadDocument
 
 _logger = logging.getLogger(__name__)
@@ -31,8 +33,16 @@ class TdbPlmUploadDocument(UploadDocument):
         methods=["POST"],
         csrf=False,
     )
-    def login(self, login, password, db=None, **kw):
+    def login(self, login=None, password=None, db=None, **kw):
         """Kế thừa và mở rộng Controller gốc: Kiểm tra thu hồi, ép Session 180 ngày và ghi nhận Token thiết bị."""
+        if not request.db or (db is not None and db != request.db):
+            request.session.can_save = False
+            return Response(response="Database unavailable", status=400)
+        if (request.httprequest.is_json or not isinstance(login, str) or not login.strip()
+                or not isinstance(password, str) or not password):
+            request.session.can_save = False
+            return Response(response="Expected form data with login and password", status=400)
+
         # 1. Thu thập thông tin máy trạm CAD (IP, Tên máy, UUID, Phiên bản)
         client_ip = request.httprequest.headers.get('X-Forwarded-For') or request.httprequest.remote_addr or '127.0.0.1'
         if client_ip and ',' in client_ip:
@@ -52,6 +62,7 @@ class TdbPlmUploadDocument(UploadDocument):
                 tokens = token_model.search([('user_id.login', '=', login)], order='id desc')
                 if tokens:
                     if any(t.is_revoked for t in tokens):
+                        request.session.can_save = False
                         _logger.warning(
                             f">>> [TDB PLM] CHẶN ĐĂNG NHẬP: Máy trạm '{machine_name}' (IP: {client_ip}) "
                             f"của tài khoản '{login}' ĐÃ BỊ THU HỒI quyền truy cập bởi Quản trị viên."
@@ -63,13 +74,17 @@ class TdbPlmUploadDocument(UploadDocument):
         except Exception as e:
             _logger.debug(f"[TDB PLM] Lỗi kiểm tra revoked token trước login: {e}")
 
-        # 3. Gọi phương thức login gốc của UploadDocument để Odoo Core xác thực tài khoản
-        res = super().login(login, password, db=db)
+        credential = {"type": "password", "login": login, "password": password}
+        try:
+            uid = authenticate(request.session, request.env, credential).get("uid")
+        except AccessDenied:
+            uid = False
+        if not uid or not request.session.uid:
+            request.session.can_save = False
+            return Response(response="Wrong login/password", status=401)
 
-        # Nếu đăng nhập không thành công
-        if res.status_code != 200 or not getattr(request, 'session', None) or not request.session.uid:
-            return res
-
+        save_session(request, request.env)
+        res = Response(headers={"X-CSRF-TOKEN": request.csrf_token()})
         sid = request.session.sid
 
         # 4. Lưu/cập nhật bản ghi trong Model 'plm.desktop.token'
@@ -165,39 +180,10 @@ class TdbPlmUploadDocument(UploadDocument):
         history = request.env['plm.document.history'].browse(history_id).exists()
         if not history or not history.has_access('read') or not history.document_id.has_access('read'):
             return request.not_found()
-        history = history.sudo()
         if history.event_type != 'snapshot':
             return request.not_found()
 
         raw_bytes = history.get_raw_data()
-
-        # 1. Nếu chưa tìm thấy, mở rộng tìm kiếm qua các phiên bản snapshot khác cùng tài liệu
-        if not raw_bytes and history.document_id:
-            other_histories = request.env['plm.document.history'].sudo().search([
-                ('document_id', '=', history.document_id.id),
-                ('event_type', '=', 'snapshot'),
-                ('id', '!=', history.id)
-            ], order='version_number desc, id desc')
-            for oh in other_histories:
-                raw_bytes = oh.get_raw_data()
-                if raw_bytes:
-                    break
-
-        # 2. Nếu vẫn chưa tìm thấy, tìm trong các attachment có mã hoặc tên tệp tương đồng
-        if not raw_bytes:
-            search_name = history.file_name or (history.document_id and (history.document_id.name or history.document_id.engineering_code))
-            if search_name:
-                base_code = search_name.split('.')[0].split('/')[0]
-                matching_atts = request.env['ir.attachment'].sudo().search([
-                    '|',
-                    ('name', 'ilike', base_code),
-                    ('engineering_code', 'ilike', base_code),
-                    ('file_size', '>', 0),
-                ], limit=5)
-                for matt in matching_atts:
-                    raw_bytes = history._read_attachment_bytes(matt)
-                    if raw_bytes:
-                        break
 
         if not raw_bytes:
             doc_name = history.file_name or (history.document_id and history.document_id.name) or str(history_id)
@@ -207,15 +193,6 @@ class TdbPlmUploadDocument(UploadDocument):
                 f"Vui lòng thực hiện Check-in tệp từ máy trạm SolidWorks CAD để cập nhật dữ liệu bản vẽ."
             )
             return Response(msg, status=404, headers={'Content-Type': 'text/plain; charset=utf-8'})
-
-        # Tự động lưu bù dữ liệu vào bản ghi lịch sử để các lần tải sau diễn ra tức thì
-        if not history.datas and raw_bytes:
-            try:
-                history.with_context(skip_immutability=True).write({
-                    'datas': base64.b64encode(raw_bytes).decode()
-                })
-            except Exception:
-                pass
 
         filename = history.get_clean_filename()
         safe_filename = os.path.basename(filename).replace('"', '_').replace('\r', '').replace('\n', '')
@@ -288,12 +265,12 @@ class TdbPlmUploadDocument(UploadDocument):
 
         while queue:
             current_doc = queue.popleft()
-            rels = current_doc.child_relation_ids.filtered(
+            rels = current_doc.sudo().child_relation_ids.filtered(
                 lambda r: r.link_kind in ('HiTree', 'RfTree') and r.child_id
             )
             for rel in rels:
-                child = rel.child_id
-                if child.id not in visited_ids:
+                child = rel.child_id.with_env(root_doc.env)
+                if child.id not in visited_ids and child.has_access('read'):
                     visited_ids.add(child.id)
                     descendants.append(child)
                     queue.append(child)

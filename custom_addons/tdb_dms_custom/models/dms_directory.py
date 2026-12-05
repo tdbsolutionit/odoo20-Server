@@ -31,19 +31,13 @@ class DmsDirectory(models.Model):
         tracking=True,
         help="Nếu bật, tất cả nhân viên trong công ty đều được xem thư mục này.",
     )
-    available_leader_ids = fields.Many2many(
-        comodel_name="res.users",
-        compute="_compute_available_leader_ids",
-        string="Nhân viên thuộc phòng ban",
-        help="Danh sách nhân viên thuộc các nhóm truy cập của phòng ban này.",
-    )
     leader_ids = fields.Many2many(
         comodel_name="res.users",
         relation="dms_directory_leader_rel",
         column1="directory_id",
         column2="user_id",
         string="Trưởng phòng / Quản lý",
-        domain="[('id', 'in', available_leader_ids)]",
+        domain="[('share', '=', False), ('active', '=', True)]",
         tracking=True,
         help="Trưởng phòng hoặc người được Sếp/Admin giao quyền quản lý thư mục này.",
     )
@@ -82,20 +76,6 @@ class DmsDirectory(models.Model):
                 return True
             curr = curr.parent_id
         return False
-
-    @api.depends("leader_ids", "parent_id")
-    def _compute_available_leader_ids(self):
-        root_user = self.env.ref("base.user_root", raise_if_not_found=False)
-        root_id = root_user.id if root_user else 1
-        for record in self:
-            groups = getattr(record, 'complete_group_ids', False) or getattr(record, 'group_ids', False)
-            if groups:
-                users = groups.mapped("users")
-                if hasattr(groups, 'explicit_user_ids'):
-                    users = users | groups.mapped("explicit_user_ids")
-                record.available_leader_ids = users.filtered(lambda u: u.active and u.id != root_id)
-            else:
-                record.available_leader_ids = self.env["res.users"].search([("share", "=", False), ("id", "!=", root_id)])
 
     @api.depends("leader_ids", "parent_id")
     def _compute_can_manage_directory(self):

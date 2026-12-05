@@ -1,3 +1,6 @@
 id,name,model_id,group_id/id,operation,domain
 access_dms_create_subfolder_wizard_user,dms_create_subfolder_wizard_user,dms.create.subfolder.wizard,base.group_user,crud,
 access_dms_file_date_filter_wizard_user,dms_file_date_filter_wizard_user,dms.file.date.filter.wizard,base.group_user,crud,
+access_dms_directory_viewers_wizard,dms.directory.viewers.wizard,dms.directory.viewers.wizard,base.group_user,crud,
+access_tdb_dms_category_internal,dms.category internal read,dms.category,base.group_user,r,
+access_tdb_dms_tag_internal,dms.tag internal read,dms.tag,base.group_user,r,

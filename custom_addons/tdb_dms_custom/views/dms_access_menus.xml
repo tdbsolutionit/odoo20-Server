@@ -1,0 +1,8 @@
+<odoo>
+    <record id="dms.main_menu_dms" model="ir.ui.menu">
+        <field name="group_ids" eval="[Command.link(ref('base.group_user'))]"/>
+    </record>
+    <record id="dms.cat_menu_dms_config" model="ir.ui.menu">
+        <field name="group_ids" eval="[Command.link(ref('dms.group_dms_user'))]"/>
+    </record>
+</odoo>

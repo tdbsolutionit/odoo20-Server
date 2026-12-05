@@ -124,15 +124,15 @@ def _run_upgrade():
     with registry.cursor() as cr:
         env = odoo.api.Environment(cr, odoo.SUPERUSER_ID, {})
 
-        # Bước 2.0: Cập nhật múi giờ Việt Nam (GMT+7 / Asia/Ho_Chi_Minh) cho toàn bộ người dùng
+        # Bước 2.0: Cập nhật múi giờ Việt Nam (GMT+7 / Asia/Saigon) cho toàn bộ người dùng
         # Lưu ý: Trong Odoo, cột tz nằm ở bảng res_partner (res_users liên kết qua partner_id)
-        print("\n[2.0] Đồng bộ múi giờ Việt Nam (GMT+7 / Asia/Ho_Chi_Minh) cho toàn bộ tài khoản...")
+        print("\n[2.0] Đồng bộ múi giờ Việt Nam (GMT+7 / Asia/Saigon) cho toàn bộ tài khoản...")
         try:
             cr.execute("""
-                UPDATE res_partner SET tz = 'Asia/Ho_Chi_Minh';
+                UPDATE res_partner SET tz = 'Asia/Saigon';
             """)
             cr.commit()
-            print("  [OK] Đã thiết lập múi giờ Asia/Ho_Chi_Minh (GMT+7) cho toàn bộ đối tác và người dùng.")
+            print("  [OK] Đã thiết lập múi giờ Asia/Saigon (GMT+7) cho toàn bộ đối tác và người dùng.")
         except Exception as e:
             cr.rollback()
             print(f"  [Lưu ý múi giờ]: {e}")
