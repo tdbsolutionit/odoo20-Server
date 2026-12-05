@@ -463,7 +463,8 @@
             <xpath expr="//notebook" position="inside">
                 <page string="Revision History" name="file_history">
                     <field name="history_ids" readonly="1">
-                        <list string="Revision History" default_order="version_number desc" create="0" delete="0">
+                        <list string="Revision History" default_order="create_date desc, id desc" create="0" delete="0">
+                            <field name="event_type" column_invisible="1"/>
                             <field name="version_number" column_invisible="1"/>
                             <field name="version" string="Revision" width="90"/>
                             <field name="file_name" string="File Name"/>
@@ -476,12 +477,14 @@
                                      string="Restore"
                                      icon="history"
                                      class="btn btn-sm btn-link text-warning"
+                                     invisible="event_type != 'snapshot'"
                                      title="Restore document to this version"
                                      confirm="Are you sure you want to RESTORE this document to this version?"/>
                             <button name="action_download_file"
                                      type="object"
                                      string="Download"
                                      class="btn btn-sm btn-secondary"
+                                     invisible="event_type != 'snapshot'"
                                      title="Download snapshot of this version"/>
                         </list>
                     </field>
@@ -734,7 +737,8 @@
         <field name="name">plm.document.history.list</field>
         <field name="model">plm.document.history</field>
         <field name="arch" type="xml">
-            <list string="CAD Document File History" default_order="version_number desc" create="0" delete="1">
+            <list string="CAD Document File History" default_order="create_date desc, id desc" create="0" delete="0">
+                <field name="event_type" column_invisible="1"/>
                 <field name="version_number" column_invisible="1"/>
                 <field name="document_id" string="CAD Document"/>
                 <field name="version" string="Revision" width="90"/>
@@ -748,12 +752,14 @@
                         string="Restore"
                         icon="history"
                         class="btn btn-sm btn-link text-warning"
+                        invisible="event_type != 'snapshot'"
                         title="Restore document to this version"
                         confirm="Are you sure you want to RESTORE this document to this version?"/>
                 <button name="action_download_file"
                         type="object"
                         string="Download"
                         class="btn btn-sm btn-secondary"
+                        invisible="event_type != 'snapshot'"
                         title="Download snapshot of this version"/>
             </list>
         </field>
@@ -764,16 +770,18 @@
         <field name="name">plm.document.history.form</field>
         <field name="model">plm.document.history</field>
         <field name="arch" type="xml">
-            <form string="CAD Document History Details" create="0" delete="1">
+            <form string="CAD Document History Details" create="0" edit="0" delete="0">
                 <header>
                     <button name="action_restore_version"
                             type="object"
                             string="Restore to this version"
                             class="btn-warning"
+                            invisible="event_type != 'snapshot'"
                             confirm="Are you sure you want to RESTORE this document to this version?"/>
                     <button name="action_download_file"
                             type="object"
                             string="Download"
+                            invisible="event_type != 'snapshot'"
                             class="btn-primary"/>
                 </header>
                 <sheet>
@@ -785,9 +793,12 @@
                             <field name="file_size_display" readonly="1"/>
                         </group>
                         <group string="Audit Log">
+                            <field name="event_type"/>
                             <field name="user_id" readonly="1"/>
+                            <field name="previous_key_holder_id" invisible="event_type != 'force_unlock'"/>
                             <field name="create_date" readonly="1"/>
-                            <field name="datas" filename="file_name" widget="binary" readonly="1"/>
+                            <field name="datas" filename="file_name" widget="binary" readonly="1"
+                                   invisible="event_type != 'snapshot'"/>
                         </group>
                     </group>
                     <group string="Change Notes">

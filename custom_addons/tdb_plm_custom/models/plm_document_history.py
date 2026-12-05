@@ -52,6 +52,13 @@ class PlmDocumentHistory(models.Model):
         index=True,
         help="Sequential integer version number."
     )
+    event_type = fields.Selection(
+        [('snapshot', 'File Snapshot'), ('force_unlock', 'Force Unlock')],
+        string="History Event", default="snapshot", required=True, readonly=True,
+    )
+    previous_key_holder_id = fields.Many2one(
+        "res.users", string="Previous Key Holder", readonly=True, ondelete="set null",
+    )
     datas = fields.Binary(
         string="File Content",
         attachment=True,
@@ -236,7 +243,7 @@ class PlmDocumentHistory(models.Model):
         """Tự động chuẩn hóa lại tên file, ghi chú nghiệp vụ và khôi phục dữ liệu tệp cho các bản ghi lịch sử cũ."""
         try:
             # 1. Chuẩn hóa tên file
-            records = self.sudo().search([])
+            records = self.sudo().search([('event_type', '=', 'snapshot')])
             for rec in records:
                 clean_name = rec.get_clean_filename()
                 if clean_name and clean_name != rec.file_name:
@@ -249,23 +256,23 @@ class PlmDocumentHistory(models.Model):
             self.env.cr.execute("""
                 UPDATE plm_document_history
                 SET description = REPLACE(description, 'Snapshot lưu tại thời điểm Check-in từ SolidWorks CAD', 'Check-in từ SolidWorks CAD')
-                WHERE description LIKE '%Snapshot lưu tại thời điểm Check-in từ SolidWorks CAD%';
+                WHERE event_type = 'snapshot' AND description LIKE '%Snapshot lưu tại thời điểm Check-in từ SolidWorks CAD%';
 
                 UPDATE plm_document_history
                 SET description = REPLACE(description, 'Snapshot lưu tại thời điểm Check-in', 'Lưu khi Check-in bản vẽ')
-                WHERE description LIKE '%Snapshot lưu tại thời điểm Check-in%';
+                WHERE event_type = 'snapshot' AND description LIKE '%Snapshot lưu tại thời điểm Check-in%';
 
                 UPDATE plm_document_history
                 SET description = REPLACE(description, 'Snapshot lưu trước khi chuyển giao Key cho', 'Lưu dự phòng trước khi chuyển Key cho')
-                WHERE description LIKE '%Snapshot lưu trước khi chuyển giao Key cho%';
+                WHERE event_type = 'snapshot' AND description LIKE '%Snapshot lưu trước khi chuyển giao Key cho%';
 
                 UPDATE plm_document_history
                 SET description = REPLACE(description, 'Tự động lưu snapshot trước khi cập nhật file mới', 'Lưu bản vẽ trước khi cập nhật')
-                WHERE description LIKE '%Tự động lưu snapshot trước khi cập nhật file mới%';
+                WHERE event_type = 'snapshot' AND description LIKE '%Tự động lưu snapshot trước khi cập nhật file mới%';
 
                 UPDATE plm_document_history
                 SET description = REPLACE(description, 'Snapshot', 'Bản vẽ')
-                WHERE description LIKE '%Snapshot%';
+                WHERE event_type = 'snapshot' AND description LIKE '%Snapshot%';
             """)
 
             # 3. Khôi phục dữ liệu tệp (datas) cho các bản ghi lịch sử bị thiếu
@@ -364,6 +371,10 @@ class PlmDocumentHistory(models.Model):
     def action_download_file(self):
         """Cho phép tải trực tiếp file snapshot từ danh sách lịch sử qua endpoint chuyên dụng chống đuôi .bin."""
         self.ensure_one()
+        self.check_access('read')
+        self.document_id.check_access('read')
+        if self.event_type != 'snapshot':
+            raise UserError(_("Bản ghi sự kiện này không có tệp để tải về."))
         return {
             "type": "ir.actions.act_url",
             "url": f"/plm/history/download/{self.id}",

@@ -52,7 +52,7 @@ class TdbPlmCheckout(models.Model):
             raise UserError(_("Chỉ Quản trị viên PLM hoặc Trưởng phòng mới có quyền thực hiện Phá khóa cưỡng chế."))
 
         if self.documentid:
-            return self.documentid.action_open_transfer_key_wizard()
+            return self.documentid.action_force_unlock()
 
         self.with_context(skip_checkin_audit=True).unlink()
         return {

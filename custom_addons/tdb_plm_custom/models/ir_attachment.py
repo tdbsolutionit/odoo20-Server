@@ -248,7 +248,7 @@ class IrAttachment(models.Model):
 
         for doc in self:
             last_history = History.search(
-                [('document_id', '=', doc.id)],
+                [('document_id', '=', doc.id), ('event_type', '=', 'snapshot')],
                 order='version_number desc, id desc',
                 limit=1
             )
@@ -1285,7 +1285,7 @@ class IrAttachment(models.Model):
 
     def action_force_unlock(self):
         """Phá khóa cưỡng chế / Chuyển giao Key dành cho Quản trị viên PLM hoặc Trưởng phòng."""
-        return self.action_open_transfer_key_wizard()
+        return self.with_context(tdb_force_unlock=True).action_open_transfer_key_wizard()
 
     def action_open_transfer_key_wizard(self):
         """Mở popup chuyển giao quyền giữ Key (Force Unlock cho Admin khi không giữ Key, Unlock cho người giữ Key)."""
@@ -1301,11 +1301,12 @@ class IrAttachment(models.Model):
             ))
         is_admin = self.env.user.has_group('plm.group_plm_admin') or self.env.user.has_group('base.group_system') or self.env.is_admin()
         is_holder = (self.key_holder_id == self.env.user)
+        force_unlock = self.env.context.get('tdb_force_unlock', False)
 
-        if not is_admin and not is_holder:
+        if not is_admin and (force_unlock or not is_holder):
             raise UserError(_("Bạn không có quyền chuyển giao hoặc mở khóa Key. Chỉ Quản trị viên PLM hoặc người đang giữ Key mới được phép thực hiện."))
 
-        title = _("Unlock") if is_holder else _("Force Unlock")
+        title = _("Unlock") if is_holder and not force_unlock else _("Force Unlock")
         return {
             'name': title,
             'type': 'ir.actions.act_window',
@@ -1315,7 +1316,7 @@ class IrAttachment(models.Model):
             'context': {
                 'default_document_id': self.id,
                 'default_current_key_holder_id': self.key_holder_id.id if self.key_holder_id else False,
-                'is_holder': is_holder,
+                'tdb_force_unlock': force_unlock,
             }
         }
 

@@ -52,10 +52,13 @@ class PlmTransferKeyWizard(models.TransientModel):
                 or rec.env.is_admin()
             )
 
+    @api.depends('current_key_holder_id')
+    @api.depends_context('uid', 'tdb_force_unlock')
     def _compute_is_holder(self):
         for rec in self:
             rec.is_holder = bool(
                 rec.current_key_holder_id and rec.current_key_holder_id == self.env.user
+                and not rec.env.context.get('tdb_force_unlock')
             )
 
     transfer_type_holder = fields.Selection(
@@ -106,36 +109,51 @@ class PlmTransferKeyWizard(models.TransientModel):
         doc_id = res.get('document_id') or self.env.context.get('default_document_id')
         if doc_id:
             doc = self.env['ir.attachment'].browse(doc_id)
+            doc._check_not_previous_revision()
             if doc.engineering_state in ['released', 'obsoleted']:
                 raise UserError(_("Tài liệu '%s' đã ở trạng thái Ban hành (%s). Không thể chuyển giao hoặc mở khóa Key.") % (
                     doc.name or doc.engineering_code, doc.engineering_state
                 ))
             is_admin = self.env.user.has_group('plm.group_plm_admin') or self.env.user.has_group('base.group_system') or self.env.is_admin()
             is_holder = (doc.key_holder_id == self.env.user)
-            if not is_admin and not is_holder:
+            explicit_force = self.env.context.get('tdb_force_unlock', False)
+            if not is_admin and (explicit_force or not is_holder):
                 raise UserError(_("Bạn không có quyền chuyển giao hoặc mở khóa Key cho tài liệu này."))
             res['current_key_holder_id'] = doc.key_holder_id.id if doc.key_holder_id else False
-            res['is_holder'] = is_holder
+            res['is_holder'] = is_holder and not explicit_force
         return res
 
     def action_confirm_transfer(self):
         """Xác nhận chuyển giao quyền giữ Key và ghi nhận nhật ký kiểm toán."""
         self.ensure_one()
         doc = self.document_id
+        doc.check_access('read')
+        if not doc.try_lock_for_update(allow_referencing=True):
+            raise UserError(_("Tài liệu đang được cập nhật. Vui lòng thử mở khóa lại."))
+        doc.invalidate_recordset()
+        doc._check_not_previous_revision()
         if doc.engineering_state in ['released', 'obsoleted']:
             raise UserError(_("Tài liệu '%s' đã ở trạng thái Ban hành (%s). Không thể chuyển giao hoặc mở khóa Key.") % (
                 doc.name or doc.engineering_code, doc.engineering_state
             ))
         is_admin = self.env.user.has_group('plm.group_plm_admin') or self.env.user.has_group('base.group_system') or self.env.is_admin()
         is_holder = (doc.key_holder_id == self.env.user)
+        explicit_force = self.env.context.get('tdb_force_unlock', False)
 
-        if not is_admin and not is_holder:
+        if not is_admin and (explicit_force or not is_holder):
             raise UserError(_("Bạn không có quyền chuyển giao hoặc mở khóa Key. Chỉ Quản trị viên PLM hoặc người đang giữ Key mới được phép thực hiện."))
 
-        prev_holder = self.current_key_holder_id or doc.key_holder_id
+        prev_holder = doc.key_holder_id
+        if self.current_key_holder_id and self.current_key_holder_id != prev_holder:
+            raise UserError(_("Người giữ Key đã thay đổi. Vui lòng mở lại hộp thoại."))
         prev_name = prev_holder.name if prev_holder else _("Chưa có ai")
 
-        action_type = self.transfer_type_holder if is_holder else self.transfer_type_admin
+        force_unlock = is_admin and (explicit_force or not is_holder)
+        action_type = self.transfer_type_admin if force_unlock else self.transfer_type_holder
+        reason = (self.reason or '').strip()
+        if force_unlock and not reason:
+            raise UserError(_("Vui lòng nhập lý do khi thực hiện Buộc mở khóa."))
+        reason_text = reason or _("Không có ghi chú")
 
         if action_type == 'to_user':
             if not self.new_key_holder_id:
@@ -157,8 +175,7 @@ class PlmTransferKeyWizard(models.TransientModel):
                 self.env['plm.checkout'].sudo().search([('documentid', '=', doc.id)]).unlink()
 
             # 3. Ghi nhận nhật ký kiểm toán vào Chatter
-            reason_text = self.reason.strip() if self.reason else _("Không có ghi chú")
-            action_name = _("Chuyển giao quyền giữ Key (Force Unlock)") if (is_admin and not is_holder) else _("Chuyển giao quyền giữ Key")
+            action_name = _("Chuyển giao quyền giữ Key (Force Unlock)") if force_unlock else _("Chuyển giao quyền giữ Key")
             audit_msg = Markup(_(
                 "<p>"
                 "%s<br/>"
@@ -189,11 +206,10 @@ class PlmTransferKeyWizard(models.TransientModel):
             if self.release_all_checkouts:
                 self.env['plm.checkout'].sudo().search([('documentid', '=', doc.id)]).unlink()
 
-            reason_text = self.reason.strip() if self.reason else _("Không có ghi chú")
-            action_name = _("Force Unlock") if (is_admin and not is_holder) else _("Unlock")
+            action_name = _("Force Unlock") if force_unlock else _("Unlock")
             status_desc = (
                 _("Đã cưỡng chế thu hồi quyền giữ Key (Force Unlock). Tài liệu chuyển về trạng thái tự do (chờ bấm 'Lock' để nhận Key).")
-                if (is_admin and not is_holder) else
+                if force_unlock else
                 _("Đã mở khóa quyền giữ Key (Unlock). Tài liệu chuyển về trạng thái tự do (chờ bấm 'Lock' để nhận Key).")
             )
             audit_msg = Markup(_(
@@ -210,6 +226,18 @@ class PlmTransferKeyWizard(models.TransientModel):
             _logger.warning(
                 f">>> [TDB PLM RELEASE KEY] {self.env.user.name} đã thực hiện {action_name} cho tài liệu {doc.name} (ID {doc.id})"
             )
+
+        if force_unlock:
+            self.env['plm.document.history'].sudo().create({
+                'document_id': doc.id,
+                'event_type': 'force_unlock',
+                'version': _("Force Unlock"),
+                'version_number': 0,
+                'user_id': self.env.uid,
+                'previous_key_holder_id': prev_holder.id,
+                'description': _("%(action)s\nNgười giữ Key trước đó: %(holder)s\nLý do: %(reason)s",
+                                 action=action_name, holder=prev_name, reason=reason_text),
+            })
 
         # Phát thông báo bus real-time để các máy trạm khác cập nhật tức thời
         doc._notify_plm_document_update()

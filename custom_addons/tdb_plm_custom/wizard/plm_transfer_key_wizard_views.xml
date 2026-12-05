@@ -39,8 +39,9 @@
                             <field name="release_all_checkouts" string="Release all Check-outs"/>
                         </group>
                     </group>
-                    <group string="Reason (Optional)">
-                        <field name="reason" placeholder="Enter reason for transfer or unlock (optional)..." nolabel="1"/>
+                    <group string="Reason">
+                        <field name="reason" placeholder="Nhập lý do buộc mở khóa hoặc chuyển giao"
+                               required="is_admin and not is_holder" nolabel="1"/>
                     </group>
                 </sheet>
                 <footer>
