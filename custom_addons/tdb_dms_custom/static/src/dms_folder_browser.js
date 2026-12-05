@@ -3,6 +3,7 @@ import { FileKanbanController } from "@dms/js/views/file_kanban_controller.esm";
 import { FileKanbanRenderer } from "@dms/js/views/file_kanban_renderer.esm";
 import { FileListController } from "@dms/js/views/file_list_controller.esm";
 import { FileListRenderer } from "@dms/js/views/file_list_renderer.esm";
+import { _t } from "@web/core/l10n/translation";
 import { patch } from "@web/core/utils/patch";
 import { useBus, useService } from "@web/core/utils/hooks";
 import { render } from "@web/owl2/utils";
@@ -79,7 +80,8 @@ for (const Controller of [FileKanbanController, FileListController]) {
     patch(Controller, { components: { ...Controller.components, TdbNewFolderButton: NewFolderButton } });
     patch(Controller.prototype, {
         get showTdbNewFolderButton() {
-            return isFolderBrowser(this.env.searchModel);
+            const searchModel = this.env.searchModel;
+            return isFolderBrowser(searchModel) && !searchModel.globalContext.tdb_dms_plm_projects;
         },
     });
 }
@@ -89,6 +91,7 @@ class FolderBrowser extends Component {
     props = useProps({ searchModel: t.object(), columnCount: t.number().optional() });
 
     setup() {
+        this.action = useService("action");
         useBus(this.props.searchModel, "update", async () => {
             await this.props.searchModel.sectionsPromise;
             render(this);
@@ -125,6 +128,23 @@ class FolderBrowser extends Component {
 
     openFolder(id) {
         this.props.searchModel.toggleCategoryValue(this.section.id, id);
+    }
+
+    openFolderSettings(id) {
+        const searchModel = this.props.searchModel;
+        return this.action.doAction({
+            type: "ir.actions.act_window",
+            name: _t("Thông tin thư mục"),
+            res_model: "dms.directory",
+            res_id: id,
+            views: [[false, "form"]],
+            target: "new",
+        }, {
+            onClose: async () => {
+                searchModel.searchPanelInfo.shouldReload = true;
+                await searchModel._notify();
+            },
+        });
     }
 }
 

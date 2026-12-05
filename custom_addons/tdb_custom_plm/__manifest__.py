@@ -5,7 +5,7 @@
     'author': 'TDB',
     'category': 'Manufacturing/Product Lifecycle Management (PLM)',
     'depends': [
-        'rpc', 'plm', 'bus', 'web', 'activity_validation',
+        'rpc', 'plm', 'plm_auto_engcode', 'bus', 'web', 'activity_validation',
         'plm_web_3d',
         'plm_automated_convertion',
     ],
@@ -23,6 +23,7 @@
         'security/review_security.xml',
         'security/eco_revision_access.xml',
         'data/workflow_activity_types.xml',
+        'data/part_number.xml',
         'views/ir_attachment_views.xml',
         'views/review_workflow_views.xml',
         'views/workflow_activity_views.xml',

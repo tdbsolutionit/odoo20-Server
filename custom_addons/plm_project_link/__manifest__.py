@@ -1,6 +1,6 @@
 {
     'name': 'PLM Project Link',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.1.0',
     'summary': 'Gán tài liệu và part PLM vào 5 thư mục của dự án',
     'author': 'TDB',
     'license': 'LGPL-3',

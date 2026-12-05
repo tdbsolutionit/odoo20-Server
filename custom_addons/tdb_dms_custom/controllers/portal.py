@@ -230,6 +230,7 @@ class CustomerPortal(CustomerPortal):
         directory_model = (
             directory_model.sudo() if is_access_token_valid else directory_model
         )
+        domain = Domain(domain) & directory_to_check.sudo(False)._viewer_scope()
         dms_directory_items = directory_model.search(domain, order=sort_order)
 
         request.session["my_dms_folder_history"] = dms_directory_items.ids

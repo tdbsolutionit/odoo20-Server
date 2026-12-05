@@ -19,13 +19,22 @@
                 <group name="department_security" string="Phân quyền phòng ban &amp; Quản trị">
                     <group>
                         <field name="can_manage_directory" invisible="1" />
-                        <field name="available_leader_ids" invisible="1" />
+                        <field name="can_manage_viewers" invisible="1"/>
+                        <field name="can_edit_viewers_inline" invisible="1"/>
+                        <field name="restrict_viewers" widget="boolean_toggle" groups="base.group_system"
+                               invisible="is_recycle_bin"/>
                         <field name="is_sharing" widget="boolean_toggle" groups="base.group_system" help="Bật cờ này để mọi nhân viên nội bộ đều được xem phòng ban này." />
                         <field name="default_allow_download" widget="boolean_toggle" readonly="not can_manage_directory" />
                         <field name="is_recycle_bin" widget="boolean_toggle" groups="base.group_system" readonly="1" invisible="not is_recycle_bin" />
                     </group>
                     <group>
-                        <field name="leader_ids" widget="many2many_tags" domain="[('id', 'in', available_leader_ids)]" options="{'color_field': 'color', 'no_create_edit': True}" groups="base.group_system,dms.group_dms_manager" placeholder="Chọn Trưởng phòng / Người quản lý thư mục..." />
+                        <field name="leader_ids" widget="many2many_tags"
+                               domain="[('share', '=', False), ('active', '=', True)]"
+                               options="{'color_field': 'color', 'no_create': True}"
+                               groups="base.group_system" placeholder="Chọn người phụ trách thư mục"/>
+                        <field name="viewer_ids" widget="tdb_dms_viewer_tags"
+                               readonly="not can_edit_viewers_inline"
+                               options="{'no_create': True}" placeholder="Chọn người được xem"/>
                     </group>
                 </group>
             </xpath>

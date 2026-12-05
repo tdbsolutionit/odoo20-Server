@@ -1,19 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <record id="action_plm_projects" model="ir.actions.act_window">
-        <field name="name">Dự án</field>
-        <field name="res_model">project.project</field>
-        <field name="domain">[("is_template", "=", False)]</field>
-        <field name="context">{'display_milestone_deadline': True}</field>
-        <field name="view_mode">list,kanban,form</field>
-        <field name="search_view_id" ref="project.view_project_project_filter"/>
-        <field name="target">current</field>
-    </record>
-
     <record id="action_plm_engineering_folder" model="ir.actions.server">
         <field name="name">Dự án</field>
         <field name="model_id" ref="dms.model_dms_directory"/>
-        <field name="group_ids" eval="[Command.link(ref('plm_project.group_plm_project_user'))]"/>
+        <field name="group_ids" eval="[Command.set([ref('base.group_user')])]"/>
         <field name="state">code</field>
         <field name="code">
 directory_id = env.company.plm_project_directory_id.id
@@ -30,6 +20,7 @@ if not folder:
 action = env['ir.actions.act_window']._for_xml_id('dms.action_dms_file')
 action['context'] = {
     'tdb_dms_folder_browser': True,
+    'tdb_dms_plm_projects': True,
     'default_directory_id': folder.id,
     'searchpanel_default_directory_id': folder.id,
 }
@@ -41,5 +32,5 @@ action['context'] = {
               parent="plm.plm_menu"
               action="action_plm_engineering_folder"
               sequence="13"
-              groups="plm_project.group_plm_project_user"/>
+              groups="-plm_project.group_plm_project_user,base.group_user"/>
 </odoo>
