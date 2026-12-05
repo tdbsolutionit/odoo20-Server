@@ -6,14 +6,10 @@ Phần mở rộng Kiểm toán Thay đổi Kỹ thuật cho Định mức Vật
 2. MrpBomLine: Tự động bắt trọn 3 biến động (Thêm mới, Đổi số lượng / Thay thế sản phẩm, Loại bỏ linh kiện)
    và ghi nhận nhật ký kiểm toán trực quan vào Chatter của BOM cha (chống spam log khi đồng bộ batch).
 """
-import logging
 from markupsafe import Markup
 from odoo import models, fields, api, _
 from odoo.exceptions import UserError, ValidationError
 from odoo.tools.float_utils import float_compare, float_round
-
-_logger = logging.getLogger(__name__)
-
 
 def _format_qty(qty):
     """Định dạng số lượng linh kiện dạng số nguyên gọn gàng."""
@@ -62,76 +58,41 @@ class MrpBom(models.Model):
     # THUẬT TOÁN ĐỐI SOÁT KHÁC BIỆT BOM (BOM DIFF ENGINE - HT-3.1)
     # =========================================================================
     def get_previous_revision_bom(self):
-        """Tìm bản ghi BOM phiên bản trước đó của cùng sản phẩm:
-        - Cùng sản phẩm / mẫu sản phẩm (hoặc trong tập các revision của product_tmpl_id có cùng engineering_code).
-        - Ưu tiên revision nhỏ hơn gần nhất (engineering_revision < self.engineering_revision).
-        - Hoặc trạng thái đã ban hành (released/confirmed) tạo trước đó.
-        - Hoặc BOM tạo trước gần nhất (id < self.id).
-        Trả về recordset mrp.bom (1 bản ghi) hoặc False nếu không có.
-        """
+        """Find the closest earlier BOM, preferring the same CAD source family."""
         self.ensure_one()
-        all_tmpl_ids = [self.product_tmpl_id.id] if self.product_tmpl_id else []
-        if (
-            self.product_tmpl_id
-            and self.product_tmpl_id.engineering_code
-            and hasattr(self.product_tmpl_id, "get_all_revision")
-        ):
-            try:
-                rev_tmpls = self.product_tmpl_id.get_all_revision()
-                if rev_tmpls:
-                    all_tmpl_ids = rev_tmpls.ids
-            except Exception as e:
-                _logger.debug(f"[TDB PLM] get_all_revision error: {e}")
-
-        domain_base = [("id", "!=", self.id)]
-        if all_tmpl_ids:
-            domain_base.append(("product_tmpl_id", "in", all_tmpl_ids))
-        elif self.product_id:
-            domain_base.append(("product_id", "=", self.product_id.id))
-        else:
+        template = self.product_tmpl_id
+        if self.source_id and self.product_id:
+            previous_snapshot = self.search([
+                ("id", "<", self.id),
+                ("source_id", "=", self.source_id.id),
+                ("product_id", "=", self.product_id.id),
+                ("type", "=", self.type),
+                ("company_id", "=", self.company_id.id),
+            ], order="id desc", limit=1)
+            if previous_snapshot:
+                return previous_snapshot
+        if not template or not self.engineering_revision:
             return False
+        domain = [
+            ("engineering_revision", "<", self.engineering_revision),
+            ("type", "=", self.type),
+            ("company_id", "=", self.company_id.id),
+        ]
+        if template.engineering_code and template.engineering_code != "-":
+            domain.append(("product_tmpl_id.engineering_code", "=", template.engineering_code))
+        else:
+            domain.append(("product_tmpl_id", "=", template.id))
 
-        # 1. Tìm theo engineering_revision < self.engineering_revision
-        curr_rev = getattr(self, "engineering_revision", 0) or 0
-        if curr_rev > 0:
-            prev_bom = self.search(
-                domain_base + [("engineering_revision", "<", curr_rev)],
-                order="engineering_revision desc, id desc",
-                limit=1,
-            )
-            if prev_bom:
-                return prev_bom
-
-        # 2. Tìm theo trạng thái đã ban hành (released/confirmed) tạo trước đó
-        if self.id:
-            prev_bom = self.search(
-                domain_base + [
-                    ("id", "<", self.id),
-                    ("engineering_state", "in", ["released", "confirmed"]),
-                ],
-                order="id desc",
-                limit=1,
-            )
-            if prev_bom:
-                return prev_bom
-
-        # 3. Tìm BOM tạo trước gần nhất (id < self.id)
-        if self.id:
-            prev_bom = self.search(
-                domain_base + [("id", "<", self.id)],
-                order="id desc",
-                limit=1,
-            )
-            if prev_bom:
-                return prev_bom
-
-        # 4. Tìm bất kỳ BOM khác của sản phẩm
-        prev_bom = self.search(
-            domain_base,
-            order="id desc",
-            limit=1,
-        )
-        return prev_bom or False
+        previous = self.search(domain, order="engineering_revision desc, id desc", limit=1)
+        if previous and self.source_id:
+            source_domain = [("source_id", "=", self.source_id.id)]
+            source_code = self.source_id.engineering_code
+            if source_code and source_code != "-":
+                source_domain = [("source_id.engineering_code", "=", source_code)]
+            previous = self.search(domain + source_domain + [
+                ("engineering_revision", "=", previous.engineering_revision),
+            ], order="id desc", limit=1) or previous
+        return previous or False
 
     def compute_bom_diff(self, target_bom_id):
         """So sánh đối soát khác biệt giữa 2 phiên bản BOM (BOM Diff Engine):

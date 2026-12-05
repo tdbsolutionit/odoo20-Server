@@ -437,11 +437,11 @@ class IrAttachment(models.Model):
         self.ensure_one()
         if not self.id:
             return self.env["mrp.bom"]
-        if self.linkedcomponents:
-            domain = ["|", ("source_id", "=", self.id), ("product_id", "in", self.linkedcomponents.ids)]
-        else:
-            domain = [("source_id", "=", self.id)]
-        return self.env["mrp.bom"].sudo().search(domain)
+        return self.env["mrp.bom"].sudo().search([
+            ("engineering_revision", "=", self.engineering_revision),
+            "|", ("source_id", "=", self.id),
+            "&", ("source_id", "=", False), ("product_id", "in", self.linkedcomponents.ids),
+        ])
 
     @api.depends("linkedcomponents")
     def _compute_bom_info(self):
@@ -1657,6 +1657,8 @@ class IrAttachment(models.Model):
                 if state in ['confirmed', 'released', 'obsoleted']:
                     child_docs = doc.get_child_documents()
                     for child in child_docs:
+                        if state == 'confirmed' and child.engineering_state == 'released':
+                            continue
                         docs_to_release_key |= child
                         child_vals = {}
                         if child.engineering_state != state:
@@ -1726,9 +1728,41 @@ class IrAttachment(models.Model):
 
     @api.model
     def saveSingleLevel(self, clientArg):
-        """Chặn lưu bản vẽ đơn cấp khi token hết hạn."""
+        """Lưu tài liệu CAD và giữ nguyên các chi tiết tham chiếu đã đóng băng."""
         self._check_cad_access_token()
+        component_props, document_props, thread_code = clientArg[0]
+        document = self.getDocumentBrws(document_props).filtered('is_plm')
+        if document and document.engineering_state in ('confirmed', 'released', 'obsoleted', 'undermodify'):
+            _, component = self.env['product.product']._resolve_cad_part_revision(component_props)
+            if component and component in document.linkedcomponents and self._is_cad_save_reference(
+                document, thread_code, clientArg[1], clientArg[2],
+            ):
+                return 'jump', component.id, document.id
         return super().saveSingleLevel(clientArg)
+
+    @api.model
+    def _is_cad_save_reference(self, document, thread_code, hostname, pws_path):
+        if not thread_code or not hostname or not pws_path:
+            return False
+        thread_documents = set(self.env['plm.dbthread'].search([
+            ('threadCode', '=', thread_code),
+            ('create_uid', '=', self.env.uid),
+            ('done', '=', False),
+        ]).mapped('documement_name_version'))
+        if f'{document.engineering_code}_{document.engineering_revision}' not in thread_documents:
+            return False
+        parents = self.env['plm.checkout'].search([
+            ('userid', '=', self.env.uid),
+            ('hostname', '=', hostname),
+            ('hostpws', '=', pws_path),
+            ('documentid.is_plm', '=', True),
+            ('documentid.engineering_state', '=', 'draft'),
+        ]).documentid
+        return any(
+            f'{parent.engineering_code}_{parent.engineering_revision}' in thread_documents
+            and document in parent.getDocBomFlatSql()
+            for parent in parents
+        )
 
     @api.model
     def CheckIn2(self, request, default=None, force=False):
@@ -1923,71 +1957,147 @@ class IrAttachment(models.Model):
                 break
         return name or self.engineering_code or self.name or _("Linh kiện PLM")
 
-    def _get_or_create_related_product(self):
-        """Ánh xạ hoặc khởi tạo sản phẩm product.product từ tài liệu CAD:
-        - Đối soát theo default_code (engineering_code hoặc name hoặc clean_name).
-        - Nếu chưa có, tự động tạo mới product.product chuẩn lưu kho (type='consu', is_storable=True),
-          gán mã kỹ thuật, revision, trạng thái engineering, và thumbnail 3D (image_1920 = self.preview).
-        - Thiết lập liên kết 2 chiều thông qua linkedcomponents (plm_component_document_rel).
-        """
+    def _GetproductDocumentID(self, clientArgs):
+        product, document = super()._GetproductDocumentID(clientArgs)
+        component_attrs, document_attrs = clientArgs
+        document_code = document_attrs.get("engineering_code")
+        if not document and document_code and not document_code.lower().endswith((".sldprt", ".sldasm")):
+            matches = self.search([
+                ("is_plm", "=", True),
+                ("engineering_code", "in", [document_code + ".sldprt", document_code + ".sldasm"]),
+                ("engineering_revision", "=", document_attrs.get("engineering_revision", 0)),
+            ], limit=2)
+            if len(matches) == 1:
+                document = matches
+
+        if not document and document_code:
+            matches = self.search([
+                ("is_plm", "=", True),
+                ("name", "=", document_code),
+                ("engineering_revision", "=", document_attrs.get("engineering_revision", 0)),
+            ], limit=2)
+            if len(matches) == 1:
+                document = matches
+
+        if product or not document:
+            return product, document
+
+        # Legacy SolidWorks can send a Part code without its file extension.
+        # Only use a linked Part at the requested revision, with an unambiguous match.
+        code = component_attrs.get("engineering_code")
+        revision = component_attrs.get("engineering_revision", document.engineering_revision)
+        linked = self.env["product.product"].search([
+            ("id", "in", document.linkedcomponents.ids),
+            ("engineering_revision", "=", revision),
+        ])
+        if code and code != "-":
+            stem = code.casefold()
+            document_codes = {value.casefold() for value in (document.engineering_code, document.name) if value}
+            if stem not in document_codes:
+                linked = linked.filtered(lambda part: any(
+                    value.casefold() in (stem, stem + ".sldprt", stem + ".sldasm")
+                    for value in (part.engineering_code, part.default_code) if value
+                ))
+        if len(linked) == 1:
+            product = linked
+        return product, document
+
+    def _get_or_create_related_product(self, *, keep_draft=False):
+        """Resolve a product at the exact revision of this CAD document."""
         self.ensure_one()
-        # 1. Nếu đã có sản phẩm trong linkedcomponents, kiểm tra đồng bộ ảnh preview và trả về
-        if self.linkedcomponents:
-            product = self.linkedcomponents[0]
-            if self.preview and not product.image_1920:
+        if not self.try_lock_for_update():
+            raise UserError(_("This CAD document is being updated. Please try again."))
+        revision = self.engineering_revision or 0
+        linked_products = self.linkedcomponents.sudo()
+        product = linked_products.filtered(lambda part: part.engineering_revision == revision)[:1]
+        if product:
+            if self.preview and not product.image_1920 and product.engineering_state == "draft":
                 try:
-                    product.sudo().write({"image_1920": self.preview})
+                    product.write({"image_1920": self.preview})
                 except Exception as e:
                     _logger.debug(f"[TDB PLM] Không thể cập nhật ảnh preview sản phẩm: {e}")
             return product
 
         Product = self.env["product.product"].sudo()
         clean_name = self._clean_product_name()
+        linked_product = linked_products[:1]
+        linked_code = linked_product.engineering_code
+        revision_domain = [("engineering_revision", "=", revision)]
         code_candidates = [
             c for c in [self.engineering_code, self.name, clean_name] if c
         ]
 
-        # 2. Tìm kiếm sản phẩm đối soát theo mã kỹ thuật hoặc default_code
-        product = False
-        for code in code_candidates:
-            product = Product.search([("default_code", "=", code)], limit=1)
-            if product:
-                break
-            if hasattr(Product, "engineering_code"):
-                product = Product.search([("engineering_code", "=", code)], limit=1)
+        # CAD filenames can differ from the linked Engineering Part's code.
+        if linked_code and linked_code != "-":
+            product = Product.search(revision_domain + [("engineering_code", "=", linked_code)], limit=1)
+        else:
+            for code in code_candidates:
+                product = Product.search(revision_domain + [
+                    "|", ("engineering_code", "=", code), ("default_code", "=", code),
+                ], limit=1)
                 if product:
                     break
 
         # 3. Nếu chưa có, tạo mới sản phẩm lưu kho chuẩn Odoo 20
         if not product:
-            primary_code = self.engineering_code or self.name or clean_name
+            engineering_code = linked_code if linked_code and linked_code != "-" else self.engineering_code
+            primary_code = engineering_code or clean_name
             prod_vals = {
-                "name": clean_name or primary_code,
-                "default_code": primary_code,
+                "name": linked_product.name or clean_name or primary_code,
+                "default_code": linked_product.default_code or primary_code,
                 "type": "consu",
                 "is_storable": True,
             }
-            if hasattr(Product, "engineering_code") and self.engineering_code:
-                prod_vals["engineering_code"] = self.engineering_code
-            if hasattr(Product, "engineering_revision"):
-                prod_vals["engineering_revision"] = self.engineering_revision or 0
-            if hasattr(Product, "engineering_state"):
-                prod_vals["engineering_state"] = "draft"
+            if engineering_code:
+                prod_vals["engineering_code"] = engineering_code
+            prod_vals.update(engineering_revision=revision, engineering_state="draft")
             if self.preview:
                 prod_vals["image_1920"] = self.preview
 
             product = Product.create(prod_vals)
-            if self.engineering_state and self.engineering_state != "draft" and hasattr(product, "engineering_state"):
+            if not keep_draft and self.engineering_state and self.engineering_state != "draft":
                 try:
                     self._tdb_sync_state_record(product.product_tmpl_id or product, {"engineering_state": self.engineering_state})
                 except Exception as e:
                     _logger.debug(f"[TDB PLM] Không thể đồng bộ engineering_state cho sản phẩm mới: {e}")
 
-        # 4. Thiết lập liên kết 2 chiều vào linkedcomponents
-        if product not in self.linkedcomponents:
-            self.sudo().write({"linkedcomponents": [(4, product.id)]})
+        wrong_revisions = linked_products.filtered(
+            lambda part: part.engineering_code == product.engineering_code
+            and part.engineering_revision != revision
+        )
+        self.sudo().write({"linkedcomponents": [
+            *((3, part.id) for part in wrong_revisions),
+            (4, product.id),
+        ]})
 
         return product
+
+    def _refresh_child_revisions_for_bom(self):
+        """Use the latest revision of each child code in a draft assembly."""
+        self.ensure_one()
+        if self.engineering_state != "draft":
+            return 0
+        Document = self.env["ir.attachment"].sudo()
+        updated = 0
+        for relation in self.child_relation_ids:
+            child = relation.child_id
+            if relation.link_kind == "LyTree" or not child or not child.engineering_code:
+                continue
+            latest = Document.search([
+                ("is_plm", "=", True),
+                ("engineering_code", "=", child.engineering_code),
+                ("engineering_branch_parent_id", "=", False),
+            ], order="engineering_revision desc, id desc", limit=1)
+            if not latest or latest.engineering_revision <= child.engineering_revision:
+                continue
+            if self.child_relation_ids.filtered(
+                lambda other: other.id != relation.id and other.child_id == latest
+                and other.link_kind == relation.link_kind
+            ):
+                continue
+            relation.sudo().with_context(skip_relation_audit=True).write({"child_id": latest.id})
+            updated += 1
+        return updated
 
     def action_sync_cad_bom_to_mrp(self):
         """Tự động hóa 1-Click: Từ Cụm Assembly CAD (3D) đồng bộ toàn bộ Part/Assembly thành
@@ -2007,6 +2117,8 @@ class IrAttachment(models.Model):
                 "Tài liệu '%s' có kiểu là: %s."
             ) % (self.name or self.engineering_code, self.document_type))
 
+        self._refresh_child_revisions_for_bom()
+
         # Lấy các quan hệ chi tiết con (loại bỏ quan hệ bản vẽ 2D LyTree và self-reference)
         child_relations = self.child_relation_ids.filtered(
             lambda r: r.link_kind != "LyTree" and r.child_id and r.child_id.id != self.id
@@ -2018,22 +2130,53 @@ class IrAttachment(models.Model):
             ) % (self.name or self.engineering_code))
 
         # 2. Khởi tạo / Lấy Sản phẩm đại diện Cụm cha
-        parent_product = self._get_or_create_related_product()
+        # A newly mapped parent needs to remain editable until its BOM is reviewed.
+        parent_product = self._get_or_create_related_product(keep_draft=True)
+
+        components = {}
+        for rel in child_relations:
+            child_doc = rel.child_id
+            if not child_doc.exists():
+                continue
+            child_prod = child_doc._get_or_create_related_product()
+            if child_prod.id not in components:
+                components[child_prod.id] = {"product": child_prod, "source_doc": child_doc, "qty": 1}
+            else:
+                components[child_prod.id]["qty"] += 1
+        if not components:
+            raise UserError(_("Không tìm thấy linh kiện con hợp lệ để tạo Định mức vật tư (BOM)."))
 
         # 3. Tìm hoặc Tạo mới BOM Header (mrp.bom)
         Bom = self.env["mrp.bom"].sudo()
-        bom = Bom.search([("source_id", "=", self.id)], limit=1)
-        if not bom and parent_product:
-            bom = Bom.search([("product_id", "=", parent_product.id)], limit=1)
+        product_domain = [("product_id", "=", parent_product.id), ("type", "=", "normal")]
+        source_domain = [("source_id", "=", self.id)]
+        existing_boms = Bom.search(product_domain + source_domain, order="id desc")
+        previous_bom = existing_boms[:1]
+        target_sources = {item["source_doc"].id: item["product"].id for item in components.values()}
+        bom = existing_boms.filtered(lambda candidate: {
+            line.source_id.id: line.product_id.id for line in candidate.bom_line_ids if line.source_id
+        } == target_sources)[:1]
+        if not bom and not previous_bom:
+            bom = Bom.search(product_domain + [("source_id", "=", False)], limit=1)
+        # Use quantities recorded for this CAD source when replacing a BOM
+        # that was mapped to the wrong parent revision. Leave that BOM intact.
+        legacy_bom = previous_bom or Bom.search(source_domain + [
+            ("product_id", "!=", parent_product.id), ("type", "=", "normal"),
+            ("engineering_revision", "!=", self.engineering_revision),
+        ], limit=1) if not bom else Bom.browse()
 
         bom_vals = {
             "product_tmpl_id": parent_product.product_tmpl_id.id,
             "product_id": parent_product.id,
-            "product_qty": 1,
+            "product_qty": max(1, int(round(legacy_bom.product_qty))) if legacy_bom else 1,
             "type": "normal",
             "source_id": self.id,
-            "code": self.engineering_code or self.name,
+            "code": (f"{self.engineering_code or self.name}/BOM-{len(existing_boms) + 1}"
+                     if previous_bom and not bom else self.engineering_code or self.name),
         }
+        if previous_bom and not bom:
+            # Odoo chooses the lower sequence first for the same finished product.
+            bom_vals["sequence"] = previous_bom.sequence - 1
         if not bom:
             bom = Bom.create(bom_vals)
         else:
@@ -2045,25 +2188,6 @@ class IrAttachment(models.Model):
             if update_vals:
                 bom.write(update_vals)
 
-        # 4. Gom nhóm số lượng chi tiết con (Aggregation)
-        components = {}
-        for rel in child_relations:
-            child_doc = rel.child_id
-            if not child_doc.exists():
-                continue
-            child_prod = child_doc._get_or_create_related_product()
-            if child_prod.id not in components:
-                components[child_prod.id] = {
-                    "product": child_prod,
-                    "source_doc": child_doc,
-                    "qty": 1,
-                }
-            else:
-                components[child_prod.id]["qty"] += 1
-
-        if not components:
-            raise UserError(_("Không tìm thấy linh kiện con hợp lệ để tạo Định mức vật tư (BOM)."))
-
         # 5. Cập nhật các dòng định mức (mrp.bom.line):
         # Thu thập các dòng BOM hiện có để bảo toàn số lượng thực tế đã được xác định trước đó
         # (ví dụ: số lượng chính xác 4 bulông, 2 thanh giằng do SolidWorks Add-in Check-in đẩy lên).
@@ -2074,6 +2198,11 @@ class IrAttachment(models.Model):
                 existing_lines_by_prod[line.product_id.id] = line
             if line.source_id:
                 existing_lines_by_source[line.source_id.id] = line
+        legacy_lines_by_source = {line.source_id.id: line for line in legacy_bom.bom_line_ids if line.source_id}
+        legacy_lines_by_code = {
+            line.source_id.engineering_code: line for line in legacy_bom.bom_line_ids
+            if line.source_id and line.source_id.engineering_code
+        }
 
         BomLine = self.env["mrp.bom.line"].sudo().with_context(skip_line_audit=True)
         active_line_ids = set()
@@ -2102,13 +2231,17 @@ class IrAttachment(models.Model):
                 active_line_ids.add(existing_line.id)
             else:
                 # Chi tiết con mới được bổ sung vào cây CAD: tạo mới dòng định mức
+                legacy_line = legacy_lines_by_source.get(child_doc.id) or legacy_lines_by_code.get(child_doc.engineering_code)
                 line_vals = {
                     "bom_id": bom.id,
                     "product_id": child_prod.id,
-                    "product_qty": item["qty"],
+                    "product_qty": max(1, int(round(legacy_line.product_qty)))
+                    if legacy_line and legacy_line.product_qty > 0 else item["qty"],
                     "source_id": child_doc.id,
                     "type": "normal",
                 }
+                if legacy_line:
+                    line_vals.update(itemnum=legacy_line.itemnum, itemlbl=legacy_line.itemlbl, sequence=legacy_line.sequence)
                 if hasattr(BomLine, "uom_id"):
                     line_vals["uom_id"] = child_prod.uom_id.id
                 new_line = BomLine.create(line_vals)
