@@ -244,35 +244,23 @@ class IrAttachment(models.Model):
         if 'plm.document.history' not in self.env:
             return
         History = self.env['plm.document.history'].sudo()
-        now = fields.Datetime.now()
-
         for doc in self:
+            if not doc.try_lock_for_update(allow_referencing=True):
+                raise UserError(_("Tài liệu đang được cập nhật. Vui lòng thử lại."))
             last_history = History.search(
                 [('document_id', '=', doc.id), ('event_type', '=', 'snapshot')],
                 order='version_number desc, id desc',
                 limit=1
             )
 
-            # Debounce: Bỏ qua tạo snapshot trùng lặp nếu vừa tạo trong vòng 10 giây trước
-            if last_history and last_history.create_date:
-                time_diff = (now - last_history.create_date).total_seconds()
-                if time_diff < 10 and not self.env.context.get('force_create_snapshot'):
-                    _logger.info(f"[TDB PLM] Bỏ qua snapshot trùng lặp (vừa tạo cách đây {time_diff:.1f}s)")
-                    continue
-
             raw_bytes = b""
             snapshot_datas = custom_datas
 
             if not snapshot_datas:
-                if hasattr(History, '_read_attachment_bytes'):
+                if doc.raw:
+                    raw_bytes = bytes(doc.raw)
+                elif hasattr(History, '_read_attachment_bytes'):
                     raw_bytes = History._read_attachment_bytes(doc)
-                if not raw_bytes:
-                    doc_raw = getattr(doc, 'raw', None)
-                    if doc_raw:
-                        try:
-                            raw_bytes = bytes(doc_raw)
-                        except Exception:
-                            raw_bytes = doc_raw if isinstance(doc_raw, bytes) else b""
 
                 if not raw_bytes:
                     db_d = getattr(doc, 'db_datas', None)
@@ -300,6 +288,10 @@ class IrAttachment(models.Model):
                     except Exception:
                         raw_bytes = snapshot_datas.encode()
 
+            if last_history and not self.env.context.get('force_create_snapshot'):
+                previous_bytes = last_history.get_raw_data()
+                if previous_bytes == raw_bytes and (raw_bytes or not doc.file_size):
+                    continue
             size_bytes = len(raw_bytes) if raw_bytes else (doc.file_size or 0)
             next_ver_num = (last_history.version_number + 1) if last_history else 1
             version_str = f"v{next_ver_num}"

@@ -275,28 +275,23 @@ class PlmDocumentHistory(models.Model):
                 WHERE event_type = 'snapshot' AND description LIKE '%Snapshot%';
             """)
 
-            # 3. Khôi phục dữ liệu tệp (datas) cho các bản ghi lịch sử bị thiếu
-            for h in records:
-                if not h.datas:
-                    raw_b = h.get_raw_data()
-                    if raw_b:
-                        try:
-                            h.with_context(skip_immutability=True).write({
-                                'datas': base64.b64encode(raw_b).decode()
-                            })
-                        except Exception as e_backfill:
-                            _logger.debug(f"[TDB PLM] Backfill datas for history ID {h.id}: {e_backfill}")
         except Exception as e:
             _logger.debug(f"[TDB PLM] Tự động chuẩn hóa bản ghi lịch sử: {e}")
 
     def get_raw_data(self):
-        """Lấy dữ liệu nhị phân nguyên bản (bytes) của tệp snapshot qua nhiều tầng phục hồi."""
+        """Return the bytes stored on this snapshot, including its binary field attachment."""
         self.ensure_one()
+        self.check_access('read')
+        self.document_id.check_access('read')
+        if self.event_type != 'snapshot':
+            return b""
         rec = self.sudo()
 
         # 1. Thử đọc trực tiếp từ trường datas của bản ghi lịch sử
         if rec.datas:
             val = rec.datas
+            if isinstance(val, BinaryValue):
+                return val.content
             if isinstance(val, (bytes, bytearray)):
                 try:
                     decoded = base64.b64decode(val, validate=True)
@@ -310,23 +305,6 @@ class PlmDocumentHistory(models.Model):
                     return base64.b64decode(val.strip(), validate=True)
                 except Exception:
                     return val.encode('latin1')
-
-        # 2. Tìm trong ir.attachment liên kết trường binary của plm.document.history
-        att = self.env['ir.attachment'].sudo().search([
-            ('res_model', '=', self._name),
-            ('res_id', '=', self.id),
-        ], limit=1)
-        if att:
-            b_data = self._read_attachment_bytes(att)
-            if b_data:
-                return b_data
-
-        # 3. Fallback lấy file từ tài liệu gốc document_id
-        if self.document_id:
-            doc = self.document_id.sudo()
-            b_data = self._read_attachment_bytes(doc)
-            if b_data:
-                return b_data
 
         return b""
 
@@ -393,11 +371,14 @@ class PlmDocumentHistory(models.Model):
         4. Ghi nhận nhật ký kiểm toán (Audit Log) vào Chatter và thông báo Client Action thành công.
         """
         self.ensure_one()
+        self.check_access('read')
         doc = self.document_id
         if not doc:
             raise UserError(_("Không tìm thấy tài liệu gốc liên kết với bản ghi lịch sử này."))
+        doc.check_access('write')
 
-        if not self.datas:
+        raw_bytes = self.get_raw_data()
+        if not raw_bytes:
             raise UserError(_("Bản ghi lịch sử này không có dữ liệu tệp snapshot để khôi phục."))
 
         is_admin = (
@@ -432,25 +413,25 @@ class PlmDocumentHistory(models.Model):
         # 3. THỰC HIỆN KHÔI PHỤC (APPEND-ONLY ROLLBACK)
         # ---------------------------------------------------------------------
         old_version_name = self.version or f"v{self.version_number}"
-        raw_bytes = self.get_raw_data()
         write_vals = {
             "raw": raw_bytes,
-            "datas": self.datas,
             "name": self.file_name or doc.name,
             "history_description": _("Khôi phục từ phiên bản %s") % old_version_name,
             "desc_modify": _("Khôi phục nội dung từ phiên bản %s") % old_version_name,
         }
 
         # Bỏ qua kiểm tra token CAD vì đây là thao tác từ Web
-        # Kích hoạt force_create_snapshot để không bị chặn bởi debounce 10s
         write_ctx = {
             "is_web_operation": True,
-            "force_create_snapshot": True,
         }
         if is_admin:
             write_ctx["skip_key_holder_check"] = True
 
         doc.with_context(**write_ctx).write(write_vals)
+        doc._create_document_history_snapshot(
+            description=_("Khôi phục từ phiên bản %s") % old_version_name,
+            user_id=self.env.user,
+        )
 
         # ---------------------------------------------------------------------
         # 4. GHI NHẬN NHẬT KÝ KIỂM TOÁN (AUDIT TRAIL) VÀO CHATTER

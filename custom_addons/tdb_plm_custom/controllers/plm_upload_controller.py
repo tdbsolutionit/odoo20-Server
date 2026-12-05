@@ -6,7 +6,6 @@ Controller kế thừa và mở rộng OdooPLM UploadDocument:
 - Lưu thông tin máy trạm CAD vào model plm.desktop.token.
 - Tự động chặn và từ chối kết nối (403/401) nếu máy trạm CAD đã bị thu hồi quyền từ xa.
 """
-import base64
 import io
 import logging
 import mimetypes
@@ -162,56 +161,19 @@ class TdbPlmUploadDocument(UploadDocument):
     )
     def download_history_file(self, history_id, **kw):
         """Tải file snapshot lịch sử phiên bản với tên tệp và phần mở rộng CAD chuẩn (chống tự động đổi đuôi sang .bin)."""
-        history = request.env['plm.document.history'].sudo().browse(history_id)
-        if not history.exists():
+        history = request.env['plm.document.history'].browse(history_id).exists()
+        if not history or not history.has_access('read') or not history.document_id.has_access('read'):
+            return request.not_found()
+        if history.event_type != 'snapshot':
             return request.not_found()
 
         raw_bytes = history.get_raw_data()
-
-        # 1. Nếu chưa tìm thấy, mở rộng tìm kiếm qua các phiên bản snapshot khác cùng tài liệu
-        if not raw_bytes and history.document_id:
-            other_histories = request.env['plm.document.history'].sudo().search([
-                ('document_id', '=', history.document_id.id),
-                ('id', '!=', history.id)
-            ], order='version_number desc, id desc')
-            for oh in other_histories:
-                raw_bytes = oh.get_raw_data()
-                if raw_bytes:
-                    break
-
-        # 2. Nếu vẫn chưa tìm thấy, tìm trong các attachment có mã hoặc tên tệp tương đồng
         if not raw_bytes:
-            search_name = history.file_name or (history.document_id and (history.document_id.name or history.document_id.engineering_code))
-            if search_name:
-                base_code = search_name.split('.')[0].split('/')[0]
-                matching_atts = request.env['ir.attachment'].sudo().search([
-                    '|',
-                    ('name', 'ilike', base_code),
-                    ('engineering_code', 'ilike', base_code),
-                    ('file_size', '>', 0),
-                ], limit=5)
-                for matt in matching_atts:
-                    raw_bytes = history._read_attachment_bytes(matt)
-                    if raw_bytes:
-                        break
-
-        if not raw_bytes:
-            doc_name = history.file_name or (history.document_id and history.document_id.name) or str(history_id)
-            msg = (
-                f"Tài liệu '{doc_name}' chưa có nội dung tệp CAD vật lý được lưu trữ trên máy chủ Odoo "
-                f"(Dung lượng hiện tại: {history.file_size or 0} bytes). "
-                f"Vui lòng thực hiện Check-in tệp từ máy trạm SolidWorks CAD để cập nhật dữ liệu bản vẽ."
+            return Response(
+                request.env._('Phiên bản lịch sử này không có tệp snapshot đã lưu.'),
+                status=404,
+                content_type='text/plain; charset=utf-8',
             )
-            return Response(msg, status=404, headers={'Content-Type': 'text/plain; charset=utf-8'})
-
-        # Tự động lưu bù dữ liệu vào bản ghi lịch sử để các lần tải sau diễn ra tức thì
-        if not history.datas and raw_bytes:
-            try:
-                history.with_context(skip_immutability=True).write({
-                    'datas': base64.b64encode(raw_bytes).decode()
-                })
-            except Exception:
-                pass
 
         filename = history.get_clean_filename()
         safe_filename = os.path.basename(filename).replace('"', '_').replace('\r', '').replace('\n', '')
