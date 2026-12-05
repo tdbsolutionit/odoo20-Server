@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="group_plm_box_user" model="res.groups">
+        <field name="name">Plm Box User</field>
+        <field name="privilege_id" ref="plm.res_groups_privilege_odooplm"/>
+    </record>
+
+    <record id="group_plm_box_admin" model="res.groups">
+        <field name="name">Plm Box Administrator</field>
+        <field name="privilege_id" ref="plm.res_groups_privilege_odooplm"/>
+        <field name="user_ids" eval="[(4, ref('base.user_admin'))]"/>
+        <field name="implied_ids" eval="[(4, ref('plm_box.group_plm_box_user'))]"/>
+    </record>
+
+    <!-- model_plm_box -->
+    <record id="plm_plm_backupdoc_wizard_view" model="ir.access">
+        <field name="name">PLM Box</field>
+        <field name="model_id" ref="model_plm_box"/>
+        <field name="group_id" ref="plm.group_plm_view_user"/>
+        <field name="operation">r</field>
+    </record>
+
+    <record id="plm_plm_backupdoc_wizard_integration" model="ir.access">
+        <field name="name">PLM Box</field>
+        <field name="model_id" ref="model_plm_box"/>
+        <field name="group_id" ref="plm.group_plm_integration_user"/>
+        <field name="operation">cru</field>
+    </record>
+
+    <record id="model_plm_backupdoc_wizard_admin" model="ir.access">
+        <field name="name">PLM Box</field>
+        <field name="model_id" ref="model_plm_box"/>
+        <field name="group_id" ref="plm.group_plm_admin"/>
+        <field name="operation">crud</field>
+    </record>
+</odoo>

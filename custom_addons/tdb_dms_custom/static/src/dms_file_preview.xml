@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="tdb_dms_custom.FilePreviewField" t-inherit="web.BinaryField" t-inherit-mode="primary">
+        <xpath expr="." position="inside">
+            <button t-if="this.canPreviewDmsFile" type="button" class="oi btn btn-secondary preview_file"
+                    data-icon="search" data-tooltip="Preview" aria-label="Preview"
+                    t-on-click.prevent.stop="this.onFilePreview"/>
+        </xpath>
+    </t>
+</templates>

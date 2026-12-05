@@ -13,7 +13,9 @@ import os
 import urllib.parse
 import zipfile
 from collections import deque
+from odoo.exceptions import AccessDenied
 from odoo.http import route, request, Response
+from odoo.http.session import authenticate, save_session
 from odoo.addons.plm.controllers.main import UploadDocument
 
 _logger = logging.getLogger(__name__)
@@ -30,8 +32,16 @@ class TdbPlmUploadDocument(UploadDocument):
         methods=["POST"],
         csrf=False,
     )
-    def login(self, login, password, db=None, **kw):
+    def login(self, login=None, password=None, db=None, **kw):
         """Kế thừa và mở rộng Controller gốc: Kiểm tra thu hồi, ép Session 180 ngày và ghi nhận Token thiết bị."""
+        if not request.db or (db is not None and db != request.db):
+            request.session.can_save = False
+            return Response(response="Database unavailable", status=400)
+        if (request.httprequest.is_json or not isinstance(login, str) or not login.strip()
+                or not isinstance(password, str) or not password):
+            request.session.can_save = False
+            return Response(response="Expected form data with login and password", status=400)
+
         # 1. Thu thập thông tin máy trạm CAD (IP, Tên máy, UUID, Phiên bản)
         client_ip = request.httprequest.headers.get('X-Forwarded-For') or request.httprequest.remote_addr or '127.0.0.1'
         if client_ip and ',' in client_ip:
@@ -51,6 +61,7 @@ class TdbPlmUploadDocument(UploadDocument):
                 tokens = token_model.search([('user_id.login', '=', login)], order='id desc')
                 if tokens:
                     if any(t.is_revoked for t in tokens):
+                        request.session.can_save = False
                         _logger.warning(
                             f">>> [TDB PLM] CHẶN ĐĂNG NHẬP: Máy trạm '{machine_name}' (IP: {client_ip}) "
                             f"của tài khoản '{login}' ĐÃ BỊ THU HỒI quyền truy cập bởi Quản trị viên."
@@ -62,13 +73,17 @@ class TdbPlmUploadDocument(UploadDocument):
         except Exception as e:
             _logger.debug(f"[TDB PLM] Lỗi kiểm tra revoked token trước login: {e}")
 
-        # 3. Gọi phương thức login gốc của UploadDocument để Odoo Core xác thực tài khoản
-        res = super().login(login, password, db=db)
+        credential = {"type": "password", "login": login, "password": password}
+        try:
+            uid = authenticate(request.session, request.env, credential).get("uid")
+        except AccessDenied:
+            uid = False
+        if not uid or not request.session.uid:
+            request.session.can_save = False
+            return Response(response="Wrong login/password", status=401)
 
-        # Nếu đăng nhập không thành công
-        if res.status_code != 200 or not getattr(request, 'session', None) or not request.session.uid:
-            return res
-
+        save_session(request, request.env)
+        res = Response(headers={"X-CSRF-TOKEN": request.csrf_token()})
         sid = request.session.sid
 
         # 4. Lưu/cập nhật bản ghi trong Model 'plm.desktop.token'

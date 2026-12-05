@@ -521,6 +521,7 @@ class DmsFile(models.Model):
 
     def action_preview_file(self):
         self.ensure_one()
+        self.check_access("read")
         view_id = self.env.ref("tdb_dms_custom.view_dms_file_preview_modal", raise_if_not_found=False)
         return {
             "name": self.name or _("Xem trước tài liệu"),

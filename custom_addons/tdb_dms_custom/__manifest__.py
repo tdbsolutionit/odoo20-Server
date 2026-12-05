@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'TDB DMS Customization - Subfolders & Recycle Bin',
-    'version': '1.0',
+    'version': '1.1',
     'category': 'Document Management',
     'summary': 'Tạo thư mục con trong phòng ban & Thùng rác khôi phục file dành cho Admin',
     'description': """
@@ -19,11 +19,16 @@ Module tùy biến DMS cho TDB Solution:
         'data/recycle_bin_data.xml',
         'wizard/create_subfolder_wizard_views.xml',
         'wizard/file_date_filter_wizard_views.xml',
+        'wizard/directory_viewers_views.xml',
         'views/dms_directory_views.xml',
         'views/dms_file_views.xml',
+        'views/dms_access_menus.xml',
     ],
     'assets': {
         'web.assets_backend': [
+            'tdb_dms_custom/static/src/dms_file_preview.js',
+            'tdb_dms_custom/static/src/dms_viewer_tags.js',
+            'tdb_dms_custom/static/src/dms_file_preview.xml',
             'tdb_dms_custom/static/src/scss/dms_preview.scss',
         ],
     },

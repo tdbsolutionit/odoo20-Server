@@ -16,13 +16,6 @@ class DmsSecurityMixin(models.AbstractModel):
             or user.has_group("dms.group_dms_manager")
         )
 
-    def _compute_permissions(self):
-        super()._compute_permissions()
-        for record in self:
-            if record._is_dms_admin_or_manager():
-                for operation in ("create", "read", "unlink", "write"):
-                    record[f"permission_{operation}"] = True
-
     @api.model
     def _get_permission_domain(self, operator, value, operation):
         _self = self.sudo(False) if self.env.su else self
@@ -35,16 +28,6 @@ class DmsSecurityMixin(models.AbstractModel):
             positive = operator == "in"
             return Domain.TRUE if positive else Domain.FALSE
         return super()._get_permission_domain(operator, value, operation)
-
-    def _filtered_access(self, operation):
-        if not self or self._is_dms_admin_or_manager():
-            return self
-        return super()._filtered_access(operation)
-
-    def filtered_domain(self, domain):
-        if self._is_dms_admin_or_manager():
-            return self
-        return super().filtered_domain(domain)
 
     @api.model
     def _get_access_groups_query(self, operation):

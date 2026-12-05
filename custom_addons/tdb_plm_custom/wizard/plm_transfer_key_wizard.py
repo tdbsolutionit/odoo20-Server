@@ -170,11 +170,7 @@ class PlmTransferKeyWizard(models.TransientModel):
                 'engineering_writable': False,
             })
 
-            # 2. Giải phóng các phiên Check-out nếu được chọn
-            if self.release_all_checkouts:
-                self.env['plm.checkout'].sudo().search([('documentid', '=', doc.id)]).unlink()
-
-            # 3. Ghi nhận nhật ký kiểm toán vào Chatter
+            # Ghi nhận nhật ký kiểm toán vào Chatter
             action_name = _("Chuyển giao quyền giữ Key (Force Unlock)") if force_unlock else _("Chuyển giao quyền giữ Key")
             audit_msg = Markup(_(
                 "<p>"
@@ -203,8 +199,6 @@ class PlmTransferKeyWizard(models.TransientModel):
                 'engineering_writable': False,
             })
 
-            if self.release_all_checkouts:
-                self.env['plm.checkout'].sudo().search([('documentid', '=', doc.id)]).unlink()
 
             action_name = _("Force Unlock") if force_unlock else _("Unlock")
             status_desc = (
@@ -227,6 +221,12 @@ class PlmTransferKeyWizard(models.TransientModel):
                 f">>> [TDB PLM RELEASE KEY] {self.env.user.name} đã thực hiện {action_name} cho tài liệu {doc.name} (ID {doc.id})"
             )
 
+        if self.release_all_checkouts:
+            checkouts = self.env['plm.checkout'].sudo().search([('documentid', '=', doc.id)])
+            if checkouts:
+                checkouts._adjustRelations([doc.id], False)
+                checkouts.with_context(skip_checkin_audit=True).unlink()
+
         if force_unlock:
             self.env['plm.document.history'].sudo().create({
                 'document_id': doc.id,
@@ -236,7 +236,7 @@ class PlmTransferKeyWizard(models.TransientModel):
                 'user_id': self.env.uid,
                 'previous_key_holder_id': prev_holder.id,
                 'description': _("%(action)s\nNgười giữ Key trước đó: %(holder)s\nLý do: %(reason)s",
-                                 action=action_name, holder=prev_name, reason=reason_text),
+                                 action=action_name, holder=prev_name, reason=reason),
             })
 
         # Phát thông báo bus real-time để các máy trạm khác cập nhật tức thời

@@ -259,7 +259,9 @@
     <field name="requester_id" invisible="operation != 'recover'"
       required="operation == 'recover'" options="{'no_create': True}"/>
     <field name="user_id" domain="[('id', 'in', allowed_user_ids)]" options="{'no_create': True}"/>
-    <field name="reason" invisible="operation == 'submit'" required="operation not in ['submit', 'forward', 'approve_forward']"/>
+    <field name="review_note" invisible="operation not in ['submit', 'forward', 'approve_forward']"/>
+    <field name="reason" invisible="operation in ['submit', 'forward', 'approve_forward']"
+      required="operation in ['reject', 'delegate', 'recover']"/>
     <field name="date_deadline"/>
   </group><footer><button name="action_apply" type="object" string="Assign" class="btn-primary" invisible="operation in ['submit', 'approve_forward', 'reject']"/>
   <button name="action_apply" type="object" string="Reject and Assign Redo" class="btn-primary" invisible="operation != 'reject'"/>

@@ -31,19 +31,13 @@ class DmsDirectory(models.Model):
         tracking=True,
         help="Nếu bật, tất cả nhân viên trong công ty đều được xem thư mục này.",
     )
-    available_leader_ids = fields.Many2many(
-        comodel_name="res.users",
-        compute="_compute_available_leader_ids",
-        string="Nhân viên thuộc phòng ban",
-        help="Danh sách nhân viên thuộc các nhóm truy cập của phòng ban này.",
-    )
     leader_ids = fields.Many2many(
         comodel_name="res.users",
         relation="dms_directory_leader_rel",
         column1="directory_id",
         column2="user_id",
         string="Trưởng phòng / Quản lý",
-        domain="[('id', 'in', available_leader_ids)]",
+        domain="[('share', '=', False), ('active', '=', True)]",
         tracking=True,
         help="Trưởng phòng hoặc người được Sếp/Admin giao quyền quản lý thư mục này.",
     )
@@ -82,20 +76,6 @@ class DmsDirectory(models.Model):
                 return True
             curr = curr.parent_id
         return False
-
-    @api.depends("leader_ids", "parent_id")
-    def _compute_available_leader_ids(self):
-        root_user = self.env.ref("base.user_root", raise_if_not_found=False)
-        root_id = root_user.id if root_user else 1
-        for record in self:
-            groups = getattr(record, 'complete_group_ids', False) or getattr(record, 'group_ids', False)
-            if groups:
-                users = groups.mapped("users")
-                if hasattr(groups, 'explicit_user_ids'):
-                    users = users | groups.mapped("explicit_user_ids")
-                record.available_leader_ids = users.filtered(lambda u: u.active and u.id != root_id)
-            else:
-                record.available_leader_ids = self.env["res.users"].search([("share", "=", False), ("id", "!=", root_id)])
 
     @api.depends("leader_ids", "parent_id")
     def _compute_can_manage_directory(self):
@@ -149,9 +129,33 @@ class DmsDirectory(models.Model):
                     raise AccessError(_("Không thể xóa thư mục Thùng Rác của hệ thống!"))
         return super().unlink()
 
-    def action_open_create_subfolder_wizard(self):
+    def can_create_subfolder(self):
+        self.ensure_one()
+        if not self.browse().has_access("create"):
+            return False
+        domain = [
+            ("id", "=", self.id),
+            ("is_recycle_bin", "=", False),
+            ("company_id", "in", [False, *self.env.companies.ids]),
+        ]
+        if not self._is_dms_admin_or_manager():
+            # A new child uses the selected directory's access groups.
+            group_access = [
+                ("storage_id_inherit_access_from_parent_record", "=", False),
+                ("id", "in", self._get_access_groups_query("create")),
+            ]
+            domain = expression.AND([
+                domain,
+                [("permission_read", "=", True)],
+                expression.OR([group_access, self._get_domain_by_inheritance("create")]),
+            ])
+        return bool(self.search(domain, limit=1))
+
+    def action_open_create_subfolder_wizard(self, from_files=False):
         """Mở wizard tạo thư mục con bên trong thư mục / phòng ban hiện tại."""
         self.ensure_one()
+        if from_files and not self.can_create_subfolder():
+            raise AccessError(_("Bạn không có quyền tạo thư mục con ở đây."))
         return {
             "name": _("Tạo thư mục con trong %s") % self.name,
             "type": "ir.actions.act_window",
@@ -162,6 +166,7 @@ class DmsDirectory(models.Model):
             "context": {
                 "default_parent_id": self.id,
                 "default_default_allow_download": self.default_allow_download,
+                "dms_create_subfolder_from_files": from_files,
             },
         }
 

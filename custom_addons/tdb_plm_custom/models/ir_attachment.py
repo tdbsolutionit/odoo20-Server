@@ -1453,52 +1453,40 @@ class IrAttachment(models.Model):
 
     @api.model
     def CheckInRecursive(self, request, default=None):
-        """Chặn Check-in đệ quy khi tài liệu đã Ban hành/Chờ duyệt hoặc không giữ Key hoặc token hết hạn."""
+        """Check in the requested revision and its related documents."""
         self._check_cad_access_token()
 
-        target_doc = False
-        if request and isinstance(request, (list, tuple)) and len(request) > 0:
-            target_doc = self._resolve_cad_doc(request[0])
-
-        if target_doc:
-            if target_doc.engineering_state in ['confirmed', 'released', 'obsoleted']:
-                state_desc = "Đã ban hành" if target_doc.engineering_state == 'released' else ("Đang chờ duyệt" if target_doc.engineering_state == 'confirmed' else "Lỗi thời")
-                raise UserError(_(
-                    "Tài liệu '%s' đang ở trạng thái %s (%s). "
-                    "Không được phép Check-in hoặc cập nhật bản vẽ!"
-                ) % (target_doc.name or target_doc.engineering_code, state_desc, target_doc.engineering_state))
-            target_doc._check_key_holder_permission()
-
-            # Đảm bảo bản ghi checkout tồn tại cho user này để tránh lỗi COM SolidWorks
-            if not target_doc.isCheckedOutByMe():
-                doc_args = request[0] if isinstance(request[0], dict) else {}
-                host_name = doc_args.get("hostname") or "SolidWorks CAD"
-                target_doc.checkout(host_name, "pws", showError=False)
-
-            try:
-                doc_tree_ids = self.getRelatedAllLevelDocumentsTree(target_doc)
-                for rel_doc in self.browse(doc_tree_ids):
-                    if rel_doc.engineering_state in ['confirmed', 'released', 'obsoleted']:
-                        state_desc = "Đã ban hành" if rel_doc.engineering_state == 'released' else ("Đang chờ duyệt" if rel_doc.engineering_state == 'confirmed' else "Lỗi thời")
-                        raise UserError(_(
-                            "Tài liệu '%s' (trong cây lắp ráp) đang ở trạng thái %s (%s). "
-                            "Không được phép Check-in hoặc cập nhật bản vẽ!"
-                        ) % (rel_doc.name or rel_doc.engineering_code, state_desc, rel_doc.engineering_state))
-                    rel_doc._check_key_holder_permission()
-            except UserError:
-                raise
-            except Exception as e:
-                _logger.warning(f"[TDB PLM] Kiểm tra cây tài liệu CheckInRecursive: {e}")
-
-            target_doc._create_document_history_snapshot(
-                description=_("Check-in từ SolidWorks CAD"),
-                user_id=self.env.user
-            )
-
-        res = super().CheckInRecursive(request, default=default)
-        if res is False:
+        doc_args, _listed_files, selection = request
+        target_doc = self.search([
+            ('engineering_code', '=', doc_args.get('engineering_code')),
+            ('engineering_revision', '=', doc_args.get('engineering_revision')),
+        ], limit=1)
+        if not target_doc or not target_doc.name or target_doc.file_size <= 0:
             return []
-        return res
+        target_doc._check_key_holder_permission()
+        if not target_doc.isCheckedOutByMe():
+            target_doc.checkout(doc_args.get('hostname') or 'SolidWorks CAD', 'pws', showError=False)
+            if not target_doc.isCheckedOutByMe():
+                return []
+
+        doc_ids = self.getRelatedAllLevelDocumentsTree(target_doc)
+        if selection in (2, -2):
+            doc_ids = self._getlastrev(doc_ids)
+        documents = self.browse(doc_ids)
+        checkouts = self.env['plm.checkout'].search([
+            ('documentid', 'in', documents.ids), ('userid', '=', self.env.uid),
+        ])
+        checked_in = checkouts.documentid
+        checked_in._check_key_holder_permission()
+        errors = documents.filtered('has_error')
+        if errors:
+            raise UserError('\n'.join(errors.mapped('engineering_code')))
+        result = documents.read(['name'])
+        checkouts.unlink()
+        checked_in.with_context(force_create_snapshot=True)._create_document_history_snapshot(
+            description=_("Check-in từ SolidWorks CAD"), user_id=self.env.user,
+        )
+        return result
 
     @api.model
     def preCheckOutRecursive(self, comp_vals=""):
@@ -1828,6 +1816,12 @@ class IrAttachment(models.Model):
             is_plm_doc = vals.get('is_plm') or self.env.context.get('odooPLM') or self.env.context.get('default_is_plm')
             if is_plm_doc and not vals.get('key_holder_id'):
                 vals['key_holder_id'] = self.env.user.id
+            if (
+                vals.get('is_plm', self.env.context.get('default_is_plm'))
+                and not vals.get('res_model', self.env.context.get('default_res_model'))
+                and not vals.get('plm_access_id')
+            ):
+                vals['plm_access_id'] = self._get_plm_access_for(vals.get('engineering_code')).id
         return super().create(vals_list)
 
     def write(self, vals):
@@ -1838,11 +1832,14 @@ class IrAttachment(models.Model):
         4. Đóng băng tài liệu khi đã Ban hành (released/obsoleted): không cho sửa tên, mã, hoặc tệp.
         """
         # Chặn sửa tên tài liệu, mã kỹ thuật hoặc tệp CAD khi tài liệu đã ban hành (released) hoặc obsoleted
+        if 'key_holder_id' in vals and not self.env.su and any(self.mapped('is_plm')):
+            raise UserError(_("Use Lock or Transfer Key to change the key holder."))
+
         restricted_fields = {'name', 'engineering_code', 'raw', 'datas', 'db_datas', 'store_fname'}
         attempted_restricted = restricted_fields.intersection(vals.keys())
         if attempted_restricted or vals.get('key_holder_id') or vals.get('engineering_writable'):
             self._check_not_previous_revision()
-        if attempted_restricted and not self.env.context.get('skip_released_freeze'):
+        if attempted_restricted and not (self.env.su and self.env.context.get('skip_released_freeze')):
             for doc in self:
                 if getattr(doc, 'is_plm', False) and doc.engineering_state in ['released', 'obsoleted']:
                     # Cho phép nếu là thao tác chuyển đổi trạng thái khỏi ban hành
@@ -1853,20 +1850,29 @@ class IrAttachment(models.Model):
                         "Không được phép thay đổi tên tài liệu, mã kỹ thuật hoặc tệp bản vẽ!"
                     ) % (doc.name or doc.engineering_code, doc.engineering_state))
 
-        has_file_change = ('raw' in vals or 'datas' in vals or 'db_datas' in vals)
+        has_file_change = bool({'raw', 'datas', 'db_datas', 'store_fname'} & vals.keys())
+        protected_metadata = {
+            'name', 'description', 'engineering_code', 'engineering_revision', 'engineering_state',
+        }
 
-        if has_file_change and not self.env.context.get('skip_key_holder_check'):
+        if ((has_file_change or protected_metadata & vals.keys())
+                and not (self.env.su and self.env.context.get('skip_key_holder_check'))):
             for doc in self:
                 # BẮT BUỘC: Chỉ kiểm tra quyền giữ Key đối với tài liệu PLM (is_plm = True)
                 # Bỏ qua hoàn toàn các file hệ thống (favicon.ico, logo công ty, tệp đính kèm chatter,...)
                 if not getattr(doc, 'is_plm', False):
                     continue
-                if not doc.key_holder_id:
+                if has_file_change and not doc.key_holder_id:
                     raise UserError(_(
                         "Tài liệu '%s' hiện chưa có ai giữ Key. "
                         "Vui lòng bấm nút 'Lock' để nhận quyền giữ Key trước khi cập nhật tệp/Check-in!"
                     ) % (doc.name or doc.engineering_code))
-                if doc.key_holder_id != self.env.user:
+                changed_metadata = any(
+                    (doc[field] or False) != (vals[field] or False)
+                    for field in protected_metadata & vals.keys()
+                )
+                if ((has_file_change or changed_metadata) and doc.key_holder_id
+                        and doc.key_holder_id != self.env.user):
                     key_holder_name = doc.key_holder_id.name
                     raise UserError(_(
                         "Tài liệu '%s' hiện do kỹ sư '%s' giữ Key. "
@@ -1879,7 +1885,8 @@ class IrAttachment(models.Model):
                 history_desc = vals.pop('history_description', None)
                 for doc in self:
                     if getattr(doc, 'is_plm', False):
-                        prev_user = doc.write_uid or doc.create_uid or self.env.user
+                        prev_user = (self.env.user if history_desc else
+                                     doc.write_uid or doc.create_uid or self.env.user)
                         doc._create_document_history_snapshot(
                             description=history_desc or _("Lưu bản vẽ trước khi cập nhật"),
                             user_id=prev_user

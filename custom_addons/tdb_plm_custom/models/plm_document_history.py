@@ -18,7 +18,6 @@ import logging
 from markupsafe import Markup
 from odoo import models, fields, api, _
 from odoo.exceptions import AccessError, UserError
-from odoo.tools.binary import BinaryValue
 
 _logger = logging.getLogger(__name__)
 
@@ -120,7 +119,7 @@ class PlmDocumentHistory(models.Model):
         raise AccessError(_("Không thể xóa trực tiếp lịch sử phiên bản tài liệu PLM."))
 
     def init(self):
-        """Khởi tạo bảng và tự động chuẩn hóa tên tệp, ghi chú và khôi phục dữ liệu cho các bản ghi cũ."""
+        """Khởi tạo bảng và chuẩn hóa tên tệp, ghi chú của các bản ghi cũ."""
         super().init()
         self._fix_existing_history_records()
 
@@ -153,13 +152,7 @@ class PlmDocumentHistory(models.Model):
         try:
             raw_val = getattr(att, 'raw', None)
             if raw_val:
-                raw_bytes = bytes(raw_val)
-                if raw_bytes.startswith(b'UEsDB') or raw_bytes.startswith(b'0M8R4'):
-                    try:
-                        return base64.b64decode(raw_bytes)
-                    except Exception:
-                        pass
-                return raw_bytes
+                return bytes(raw_val)
         except Exception:
             pass
 
@@ -240,7 +233,7 @@ class PlmDocumentHistory(models.Model):
 
     @api.model
     def _fix_existing_history_records(self):
-        """Tự động chuẩn hóa lại tên file, ghi chú nghiệp vụ và khôi phục dữ liệu tệp cho các bản ghi lịch sử cũ."""
+        """Chuẩn hóa tên file và ghi chú nghiệp vụ cho lịch sử cũ."""
         try:
             # 1. Chuẩn hóa tên file
             records = self.sudo().search([('event_type', '=', 'snapshot')])
@@ -279,38 +272,19 @@ class PlmDocumentHistory(models.Model):
             _logger.debug(f"[TDB PLM] Tự động chuẩn hóa bản ghi lịch sử: {e}")
 
     def get_raw_data(self):
-        """Return the bytes stored on this snapshot, including its binary field attachment."""
+        """Read the stored bytes of this snapshot."""
         self.ensure_one()
         self.check_access('read')
         self.document_id.check_access('read')
         if self.event_type != 'snapshot':
             return b""
-        rec = self.sudo()
-
-        # 1. Thử đọc trực tiếp từ trường datas của bản ghi lịch sử
-        if rec.datas:
-            val = rec.datas
-            if isinstance(val, BinaryValue):
-                return val.content
-            if isinstance(val, (bytes, bytearray)):
-                try:
-                    decoded = base64.b64decode(val, validate=True)
-                    if decoded:
-                        return decoded
-                except Exception:
-                    pass
-                return bytes(val)
-            elif isinstance(val, str):
-                try:
-                    return base64.b64decode(val.strip(), validate=True)
-                except Exception:
-                    return val.encode('latin1')
-
-        return b""
+        snapshot = self.sudo().datas
+        return snapshot.content if snapshot else b""
 
     def get_clean_filename(self):
         """Xác định tên tệp tải về có tên tài liệu và phần mở rộng CAD chuẩn xác (không bị SOLIDWORKS.xxx hay .bin)."""
         self.ensure_one()
+        self.check_access('read')
         doc = self.document_id
 
         # 1. Xác định tên gốc: Ưu tiên doc.name hoặc doc.engineering_code, loại bỏ hoàn toàn tiền tố SOLIDWORKS.xxx
@@ -425,8 +399,7 @@ class PlmDocumentHistory(models.Model):
             "is_web_operation": True,
         }
         if is_admin:
-            write_ctx["skip_key_holder_check"] = True
-
+            doc = doc.sudo().with_context(skip_key_holder_check=True)
         doc.with_context(**write_ctx).write(write_vals)
         doc._create_document_history_snapshot(
             description=_("Khôi phục từ phiên bản %s") % old_version_name,
