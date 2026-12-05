@@ -138,7 +138,7 @@ class IrAttachment(models.Model):
     def _compute_lock_state(self):
         """Tính toán trạng thái Check-out / Khóa tài liệu."""
         for doc in self:
-            if doc.engineering_state in ('confirmed', 'released', 'obsoleted'):
+            if doc.engineering_state in ('confirmed', 'released', 'obsoleted', 'undermodify'):
                 doc.lock_state = 'frozen'
                 doc.locked_user_id = False
                 doc.locked_hostname = False
@@ -155,6 +155,13 @@ class IrAttachment(models.Model):
                 doc.locked_hostname = False
                 doc.locked_date = False
 
+    def _check_not_previous_revision(self):
+        for doc in self.filtered(lambda record: record.is_plm and record.engineering_state == 'undermodify'):
+            raise UserError(_(
+                "Tài liệu '%s' là revision cũ đang ở trạng thái Đang sửa đổi. "
+                "Vui lòng mở revision mới để chỉnh sửa."
+            ) % (doc.name or doc.engineering_code))
+
     def _check_key_holder_permission(self):
         """Kiểm tra quyền giữ Key độc quyền trước khi Check-in:
         Chỉ áp dụng cho tài liệu PLM (is_plm = True).
@@ -164,6 +171,7 @@ class IrAttachment(models.Model):
         Các kỹ sư khác chỉ có quyền Check-out tải file về máy trạm phục vụ tham chiếu.
         Tài liệu đã Ban hành (released/obsoleted) bị khóa tuyệt đối, không được Check-in.
         """
+        self._check_not_previous_revision()
         for doc in self:
             # BẮT BUỘC: Bỏ qua hoàn toàn đối với các tệp đính kèm không phải tài liệu PLM (như favicon.ico, logo, web assets, chatter,...)
             if not getattr(doc, 'is_plm', False):
@@ -1032,7 +1040,7 @@ class IrAttachment(models.Model):
         """Tự động dọn dẹp các bản ghi check-out không hợp lệ của tài liệu đã Ban hành / Chờ duyệt / Lỗi thời."""
         try:
             invalid_co = self.env['plm.checkout'].sudo().search([
-                ('documentid.engineering_state', 'in', ['confirmed', 'released', 'obsoleted'])
+                ('documentid.engineering_state', 'in', ['confirmed', 'released', 'obsoleted', 'undermodify'])
             ])
             if invalid_co:
                 _logger.info(f"[TDB PLM] Tự động giải phóng {len(invalid_co)} bản ghi checkout của tài liệu đã ban hành/chờ duyệt/lỗi thời.")
@@ -1131,6 +1139,7 @@ class IrAttachment(models.Model):
     def action_web_checkout(self):
         """Cho phép kỹ sư bấm Check-out trực tiếp trên Web Browser để lấy file."""
         self.ensure_one()
+        self._check_not_previous_revision()
         if self.is_parent_frozen:
             raise UserError(_(
                 "Tài liệu '%s' thuộc Cụm máy cha '%s' đã ở trạng thái Ban hành / Đóng băng. "
@@ -1242,6 +1251,7 @@ class IrAttachment(models.Model):
     def action_lock_key(self):
         """Khóa lấy Key (Lock): Kỹ sư/Quản trị viên nhận quyền giữ Key khi tài liệu chưa có ai giữ Key."""
         self.ensure_one()
+        self._check_not_previous_revision()
         if self.engineering_state in ['released', 'obsoleted']:
             raise UserError(_("Tài liệu '%s' đã ở trạng thái Ban hành (%s). Không thể khóa lấy Key.") % (
                 self.name or self.engineering_code, self.engineering_state
@@ -1274,6 +1284,7 @@ class IrAttachment(models.Model):
     def action_open_transfer_key_wizard(self):
         """Mở popup chuyển giao quyền giữ Key (Force Unlock cho Admin khi không giữ Key, Unlock cho người giữ Key)."""
         self.ensure_one()
+        self._check_not_previous_revision()
         if self.engineering_state in ['released', 'obsoleted']:
             raise UserError(_("Tài liệu '%s' đã ở trạng thái Ban hành (%s). Không thể chuyển giao hoặc mở khóa Key.") % (
                 self.name or self.engineering_code, self.engineering_state
@@ -1390,7 +1401,7 @@ class IrAttachment(models.Model):
         readonly_docs = []
         for doc_vals in (documents or []):
             doc = self._resolve_cad_doc(doc_vals)
-            if doc and doc.engineering_state in ['confirmed', 'released', 'obsoleted']:
+            if doc and doc.engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify']:
                 doc_copy = dict(doc_vals)
                 doc_copy['documentID'] = doc.id
                 doc_copy['hasSaved'] = False
@@ -1416,7 +1427,7 @@ class IrAttachment(models.Model):
         res = super().CheckSaveUpdate(documents, default=default)
         for doc_dict in res:
             doc = self._resolve_cad_doc(doc_dict)
-            if doc and doc.engineering_state in ['confirmed', 'released', 'obsoleted']:
+            if doc and doc.engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify']:
                 doc_dict['hasSaved'] = False
         return res
 
@@ -1717,6 +1728,8 @@ class IrAttachment(models.Model):
                     ("is_plm", "=", True)
                 ], order="engineering_revision desc, id desc", limit=1)
 
+        if target_doc:
+            target_doc._check_not_previous_revision()
         if target_doc and target_doc.engineering_state in ['confirmed', 'released', 'obsoleted']:
             state_desc = "Đã ban hành" if target_doc.engineering_state == 'released' else ("Đang chờ duyệt" if target_doc.engineering_state == 'confirmed' else "Lỗi thời")
             raise UserError(_(
@@ -1828,6 +1841,8 @@ class IrAttachment(models.Model):
         # Chặn sửa tên tài liệu, mã kỹ thuật hoặc tệp CAD khi tài liệu đã ban hành (released) hoặc obsoleted
         restricted_fields = {'name', 'engineering_code', 'raw', 'datas', 'db_datas', 'store_fname'}
         attempted_restricted = restricted_fields.intersection(vals.keys())
+        if attempted_restricted or vals.get('key_holder_id') or vals.get('engineering_writable'):
+            self._check_not_previous_revision()
         if attempted_restricted and not self.env.context.get('skip_released_freeze'):
             for doc in self:
                 if getattr(doc, 'is_plm', False) and doc.engineering_state in ['released', 'obsoleted']:
@@ -1875,12 +1890,12 @@ class IrAttachment(models.Model):
             self._check_cad_access_token()
 
         # Tự động nhả Key khi tài liệu chuyển sang trạng thái khóa (confirmed / released / obsoleted)
-        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted'):
+        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted', 'undermodify'):
             vals['key_holder_id'] = False
 
         res = super().write(vals)
 
-        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted'):
+        if vals.get('engineering_state') in ('confirmed', 'released', 'obsoleted', 'undermodify'):
             new_state = vals['engineering_state']
             plm_docs = self.filtered(lambda d: getattr(d, 'is_plm', False))
             if plm_docs:
@@ -1890,7 +1905,8 @@ class IrAttachment(models.Model):
                     ]).with_context(skip_error_check=True, skip_checkin_audit=True).unlink()
                 except Exception as e:
                     _logger.debug(f"[TDB PLM] Clear plm.checkout on write state: {e}")
-                plm_docs._tdb_sync_linked_components_state(new_state)
+                if new_state != 'undermodify':
+                    plm_docs._tdb_sync_linked_components_state(new_state)
 
         return res
 
