@@ -17,7 +17,8 @@ import base64
 import logging
 from markupsafe import Markup
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
+from odoo.tools.binary import BinaryValue
 
 _logger = logging.getLogger(__name__)
 
@@ -103,23 +104,13 @@ class PlmDocumentHistory(models.Model):
                 rec.file_size_display = f"{size / (1024 * 1024):.2f} MB"
 
     def write(self, vals):
-        """Bảo vệ tính bất biến (Immutability):
-        Chặn tuyệt đối mọi hành vi chỉnh sửa nội dung tệp hay thông tin lịch sử.
-        Chỉ cho phép cập nhật ghi chú (description) hoặc chạy cơ chế đồng bộ dữ liệu hệ thống (skip_immutability).
-        """
-        allowed_fields = {"description"}
-        if not self.env.context.get("skip_immutability") and any(field not in allowed_fields for field in vals.keys()):
-            raise UserError(
-                _("Lịch sử phiên bản tệp có tính bất biến nhằm đảm bảo tính toàn vẹn kỹ thuật, không thể chỉnh sửa.")
-            )
+        if self and vals:
+            raise AccessError(_("Không thể chỉnh sửa lịch sử phiên bản tài liệu PLM."))
         return super().write(vals)
 
-    def unlink(self):
-        """Bảo vệ lịch sử: Chỉ Quản trị viên PLM hoặc Quản trị hệ thống mới có quyền xóa."""
-        is_admin = self.env.user.has_group("plm.group_plm_admin") or self.env.user.has_group("base.group_system")
-        if not is_admin:
-            raise UserError(_("Chỉ Quản trị viên PLM mới có quyền xóa bản ghi lịch sử phiên bản tài liệu."))
-        return super().unlink()
+    @api.ondelete(at_uninstall=False)
+    def _unlink_except_document_cascade(self):
+        raise AccessError(_("Không thể xóa trực tiếp lịch sử phiên bản tài liệu PLM."))
 
     def init(self):
         """Khởi tạo bảng và tự động chuẩn hóa tên tệp, ghi chú và khôi phục dữ liệu cho các bản ghi cũ."""
