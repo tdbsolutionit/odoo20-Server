@@ -985,9 +985,9 @@ class IrAttachment(models.Model):
         """
         ret = True
         for document in documents:
-            oid = document["documentID"]
-            del document["documentID"]
-            ret = ret and self.browse([oid]).write(document, check=True)
+            values = dict(document)
+            oid = values.pop("documentID")
+            ret = ret and self.browse(oid).with_context(check=True).write(values)
         return ret
 
     def CleanUp(self, default=None):
