@@ -110,6 +110,7 @@ class UploadDocument(Controller):
         auth="none",
         methods=["POST"],
         csrf=False,
+        readonly=False,
     )
     @webservice
     def login(self, login, password, db=None):
