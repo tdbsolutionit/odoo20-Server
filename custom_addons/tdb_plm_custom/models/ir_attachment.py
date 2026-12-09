@@ -1507,7 +1507,7 @@ class IrAttachment(models.Model):
         """Kế thừa CheckOutRecursive:
         1. Kiểm tra Access Token CAD SolidWorks.
         2. Bẫy lỗi JSONDecodeError khi SolidWorks truyền structure trống hoặc không hợp lệ.
-        3. Tự động phục hồi thông tin Part đơn lẻ từ pws_path nếu SolidWorks không truyền structure.
+        3. Phục hồi cấu trúc CAD từ tài liệu xác định được qua pws_path nếu structure rỗng.
         4. Đảm bảo bản ghi plm.checkout được tạo thành công trên hệ thống.
         """
         self._check_cad_access_token()
@@ -1527,7 +1527,8 @@ class IrAttachment(models.Model):
         elif isinstance(structure, dict):
             parsed_structure = [structure]
 
-        # Nếu structure rỗng nhưng có pws_path (trường hợp SolidWorks mở part hoặc assembly đơn lẻ)
+        fallback_documents = self.browse()
+        target_doc = self.browse()
         if not parsed_structure and pws_path:
             file_name = os.path.basename(pws_path)
             base_code = os.path.splitext(file_name)[0]
@@ -1535,43 +1536,75 @@ class IrAttachment(models.Model):
 
             target_doc = self.search([
                 ('is_plm', '=', True),
-                '|', '|', '|',
+                '|', '|',
                 ('name', '=', file_name),
                 ('engineering_code', '=', base_code),
                 ('engineering_code', '=', clean_code),
-                ('name', 'ilike', clean_code)
             ], order="engineering_revision desc, id desc", limit=1)
 
-            if target_doc:
-                parsed_structure = [{
-                    'engineering_code': target_doc.engineering_code or base_code,
-                    'engineering_revision': target_doc.engineering_revision or 0,
-                    'name': target_doc.name or file_name,
+        elif len(parsed_structure) == 1:
+            root = parsed_structure[0]
+            if root.get('checkout', True):
+                identity = [('engineering_code', '=', root['engineering_code'])] if root.get('engineering_code') else [('name', '=', root.get('name'))]
+                matches = self.search([
+                    ('is_plm', '=', True),
+                    ('engineering_revision', '=', root.get('engineering_revision', 0)),
+                    *identity,
+                ], limit=2)
+                if len(matches) == 1 and (matches.name or '').lower().endswith('.sldasm'):
+                    target_doc = matches
+
+        if target_doc:
+            fallback_documents = target_doc
+            if (target_doc.name or '').lower().endswith('.sldasm'):
+                child_ids = self.getRelatedHiTree(target_doc.id)
+                children = self.search([('id', 'in', child_ids), ('is_plm', '=', True)])
+                fallback_documents |= children
+            parsed_structure = [
+                {
+                    'engineering_code': document.engineering_code or document.name,
+                    'engineering_revision': document.engineering_revision,
+                    'name': document.name,
                     'checkout': True,
-                    'err_msg': ''
-                }]
-                _logger.info(f"[TDB PLM] CheckOutRecursive: Tự động phục hồi checkout cho file từ pws_path: {target_doc.name}")
+                    'err_msg': '',
+                }
+                for document in fallback_documents
+            ]
+            _logger.info(
+                "CAD recursive checkout recovered %s documents from %s",
+                len(fallback_documents), target_doc.name,
+            )
 
         if not parsed_structure:
             _logger.info(f"[TDB PLM] CheckOutRecursive: Structure rỗng và không tìm thấy file từ pws_path={pws_path!r}")
             return json.dumps([])
 
         # Thực hiện check-out trực tiếp cho từng tài liệu và đồng bộ trạng thái
-        for item in parsed_structure:
+        for index, item in enumerate(parsed_structure):
+            if item.get('checkout') is False and not (force and item.get('newer')):
+                continue
             eng_code = item.get('engineering_code')
             eng_rev = item.get('engineering_revision', 0)
             doc_name = item.get('name')
 
-            docs = self.search([
-                ('is_plm', '=', True),
-                ('engineering_code', '=', eng_code),
-                ('engineering_revision', '=', eng_rev)
-            ])
+            if fallback_documents:
+                docs = fallback_documents[index]
+            else:
+                docs = self.search([
+                    ('is_plm', '=', True),
+                    ('engineering_code', '=', eng_code),
+                    ('engineering_revision', '=', eng_rev)
+                ])
             if not docs and doc_name:
                 docs = self.search([
                     ('is_plm', '=', True),
-                    ('name', '=', doc_name)
+                    ('name', '=', doc_name),
+                    ('engineering_revision', '=', eng_rev),
                 ])
+            if not docs:
+                item['checkout'] = False
+                item['err_msg'] = _("CAD document %(name)s, revision %(revision)s, could not be found.",
+                                    name=doc_name or eng_code, revision=eng_rev)
 
             for doc in docs:
                 if doc.engineering_state not in ['draft', False]:
