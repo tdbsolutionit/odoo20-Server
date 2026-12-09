@@ -15,7 +15,7 @@ import zipfile
 from collections import deque
 from odoo.exceptions import AccessDenied
 from odoo.http import route, request, Response
-from odoo.http.session import authenticate, save_session
+from odoo.http.session import authenticate, save_session, session_store
 from odoo.addons.plm.controllers.main import UploadDocument
 
 _logger = logging.getLogger(__name__)
@@ -31,13 +31,18 @@ class TdbPlmUploadDocument(UploadDocument):
         auth="none",
         methods=["POST"],
         csrf=False,
+        readonly=False,
     )
     def login(self, login=None, password=None, db=None, **kw):
         """Kế thừa và mở rộng Controller gốc: Kiểm tra thu hồi, ép Session 180 ngày và ghi nhận Token thiết bị."""
+        is_json = request.httprequest.is_json
+        if is_json:
+            # Consume the unsupported body so the HTTP 400 can reach the client.
+            request.httprequest.get_data(cache=False)
         if not request.db or (db is not None and db != request.db):
             request.session.can_save = False
             return Response(response="Database unavailable", status=400)
-        if (request.httprequest.is_json or not isinstance(login, str) or not login.strip()
+        if (is_json or not isinstance(login, str) or not login.strip()
                 or not isinstance(password, str) or not password):
             request.session.can_save = False
             return Response(response="Expected form data with login and password", status=400)
@@ -82,55 +87,44 @@ class TdbPlmUploadDocument(UploadDocument):
             request.session.can_save = False
             return Response(response="Wrong login/password", status=401)
 
-        save_session(request, request.env)
-        res = Response(headers={"X-CSRF-TOKEN": request.csrf_token()})
-        sid = request.session.sid
-
-        # 4. Lưu/cập nhật bản ghi trong Model 'plm.desktop.token'
+        initial_sid = request.session.sid
         try:
-            token_model = request.env['plm.desktop.token'].sudo()
-            token = token_model.register_session_token(
-                user_id=request.session.uid,
-                session_id=sid,
-                machine_uuid=machine_uuid,
-                machine_name=machine_name,
-                client_ip=client_ip,
-                cad_version=cad_version,
-            )
-
-            if not token:
-                # Nếu thiết bị đang bị thu hồi bởi Quản trị viên
-                request.session.clear()
-                return Response(
-                    response="CAD Workstation access has been REVOKED by Administrator. Please contact Admin to restore access.",
-                    status=403,
+            with request.env.cr.savepoint():
+                token = request.env['plm.desktop.token'].sudo().register_session_token(
+                    user_id=uid,
+                    session_id=initial_sid,
+                    machine_uuid=machine_uuid,
+                    machine_name=machine_name,
+                    client_ip=client_ip,
+                    cad_version=cad_version,
                 )
+                if not token:
+                    request.session.clear()
+                    request.session.can_save = False
+                    return Response(
+                        response="CAD Workstation access has been REVOKED by Administrator. Please contact Admin to restore access.",
+                        status=403,
+                    )
 
-            # 5. Ép thời hạn sống của Cookie phiên làm việc (Session ID) thành đúng 180 ngày (15,552,000s)
-            res.set_cookie(
-                'session_id',
-                sid,
-                max_age=MAX_AGE_180_DAYS,
-                httponly=True,
-                samesite='Lax',
-            )
-            if hasattr(request, 'future_response') and request.future_response:
-                request.future_response.set_cookie(
-                    'session_id',
-                    sid,
-                    max_age=MAX_AGE_180_DAYS,
-                    httponly=True,
-                    samesite='Lax',
-                )
+                # Odoo xoay mã phiên khi lưu đăng nhập thành công.
+                save_session(request, request.env)
+                sid = request.session.sid
+                if sid != initial_sid:
+                    token.session_id = sid
+        except Exception:
+            if request.session.sid != initial_sid:
+                session_store().delete(request.session)
+            request.session.clear()
+            request.session.can_save = False
+            request.future_response.headers.pop('Set-Cookie', None)
+            _logger.exception("[TDB PLM] Không thể cấp phiên CAD cho user %s", uid)
+            return Response(response="CAD session unavailable", status=503)
 
-            _logger.info(
-                f">>> [TDB PLM] Đã cấp Session 180 ngày cho User ID {request.session.uid} "
-                f"trên máy trạm '{machine_name}' (IP: {client_ip}, Session: {sid[:10]}...)"
-            )
-        except Exception as e:
-            _logger.error(f"[TDB PLM] Không thể lưu plm.desktop.token: {e}")
-
-        return res
+        request.future_response.set_cookie(
+            'session_id', sid, max_age=MAX_AGE_180_DAYS, httponly=True, samesite='Lax',
+        )
+        _logger.info("[TDB PLM] Đã cấp phiên CAD 180 ngày cho user %s", uid)
+        return Response(headers={"X-CSRF-TOKEN": request.csrf_token()})
 
     @route(
         "/plm_document_upload/upload",

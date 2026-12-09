@@ -985,9 +985,9 @@ class IrAttachment(models.Model):
         """
         ret = True
         for document in documents:
-            oid = document["documentID"]
-            del document["documentID"]
-            ret = ret and self.browse([oid]).write(document, check=True)
+            values = dict(document)
+            oid = values.pop("documentID")
+            ret = ret and self.browse(oid).with_context(check=True).write(values)
         return ret
 
     def CleanUp(self, default=None):
@@ -2129,19 +2129,17 @@ class IrAttachment(models.Model):
         docArray = self.getRelatedAllLevelDocumentsTree(docBrws)
         if selection == 2:
             docArray = self._getlastrev(docArray)
+        documents = self.browse(docArray)
         checkoutObj = self.env["plm.checkout"]
-        msg = ""
-        for x in docArray:
-            if x.has_error:
-                msg += x.engineering_code + "\n"
-        if msg:
-            raise UserError(msg)
+        documents_with_errors = documents.filtered("has_error")
+        if documents_with_errors:
+            raise UserError("\n".join(documents_with_errors.mapped("engineering_code")))
         for docId in docArray:
             checkOutBrwsList = checkoutObj.search(
                 [("documentid", "=", docId), ("userid", "=", self.env.uid)]
             )
             checkOutBrwsList.unlink()
-        return self.browse(docArray).read(["name"])
+        return documents.read(["name"])
 
     @api.model
     def GetSomeFiles(self, request, default=None):

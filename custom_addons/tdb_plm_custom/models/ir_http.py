@@ -33,8 +33,9 @@ class IrHttp(models.AbstractModel):
         if path in ('/plm_document_upload/login', '/plm_document_upload/isalive'):
             return
 
-        # Bỏ qua hoàn toàn các endpoint xem trước hình ảnh, bản in PDF kỹ thuật trên Web Browser
+        # Các route tài liệu trên Web tự kiểm tra quyền truy cập theo bản ghi.
         web_exempt_prefixes = (
+            '/plm/history/download/',
             '/plm/ir_attachment_printout/',
             '/plm/ir_attachment_preview/',
             '/plm/product_product_image_1920/',
