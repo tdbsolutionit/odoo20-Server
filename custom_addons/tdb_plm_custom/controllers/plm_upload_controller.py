@@ -7,16 +7,18 @@ Controller kế thừa và mở rộng OdooPLM UploadDocument:
 - Tự động chặn và từ chối kết nối (403/401) nếu máy trạm CAD đã bị thu hồi quyền từ xa.
 """
 import io
+import json
 import logging
 import mimetypes
 import os
 import urllib.parse
 import zipfile
 from collections import deque
-from odoo.exceptions import AccessDenied
+from odoo.exceptions import AccessDenied, UserError
 from odoo.http import route, request, Response
 from odoo.http.session import authenticate, session_store
 from odoo.addons.plm.controllers.main import UploadDocument
+from werkzeug.exceptions import abort
 
 _logger = logging.getLogger(__name__)
 
@@ -160,7 +162,23 @@ class TdbPlmUploadDocument(UploadDocument):
             except Exception as e:
                 _logger.debug(f"[TDB PLM] Không thể kiểm tra token/cập nhật tên máy trong upload: {e}")
 
-        return super().upload(mod_file=mod_file, doc_id=doc_id, filename=filename, **kw)
+        try:
+            with request.env.cr.savepoint():
+                if doc_id and mod_file:
+                    record_id = json.loads(doc_id)
+                    doc = request.env["ir.attachment"].search([("id", "=", record_id), ("is_plm", "=", True)])
+                    if doc:
+                        doc.check_access("write")
+                        doc._lock_checkout_documents()
+                        doc._require_own_checkout()
+                response = super().upload(mod_file=mod_file, doc_id=doc_id, filename=filename, **kw)
+                if response.status_code >= 400:
+                    abort(response)
+                return response
+        except ValueError:
+            return Response("Invalid CAD document ID.", status=400)
+        except UserError as exc:
+            return Response(str(exc), status=409)
 
     @route(
         "/plm/history/download/<int:history_id>",

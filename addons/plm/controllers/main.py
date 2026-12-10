@@ -173,7 +173,7 @@ class UploadDocument(Controller):
             doc_id = json.loads(doc_id)
             logging.info("start write %r" % (doc_id))
             value1 = mod_file.stream.read()
-            to_write = {"raw": base64.b64encode(value1).decode(), "name": filename}
+            to_write = {"raw": value1, "name": filename}
             preview = kw.get("preview", "")
             if preview:
                 to_write["preview"] = base64.b64encode(preview.stream.read()).decode()
