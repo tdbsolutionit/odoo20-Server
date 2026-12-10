@@ -15,7 +15,7 @@ import zipfile
 from collections import deque
 from odoo.exceptions import AccessDenied
 from odoo.http import route, request, Response
-from odoo.http.session import authenticate, save_session, session_store
+from odoo.http.session import authenticate, session_store
 from odoo.addons.plm.controllers.main import UploadDocument
 
 _logger = logging.getLogger(__name__)
@@ -106,8 +106,8 @@ class TdbPlmUploadDocument(UploadDocument):
                         status=403,
                     )
 
-                # Odoo xoay mã phiên khi lưu đăng nhập thành công.
-                save_session(request, request.env)
+                # Rotate and persist the authenticated session without adding a Web cookie.
+                session_store().rotate(request.session, request.env)
                 sid = request.session.sid
                 if sid != initial_sid:
                     token.session_id = sid
@@ -116,10 +116,11 @@ class TdbPlmUploadDocument(UploadDocument):
                 session_store().delete(request.session)
             request.session.clear()
             request.session.can_save = False
-            request.future_response.headers.pop('Set-Cookie', None)
             _logger.exception("[TDB PLM] Không thể cấp phiên CAD cho user %s", uid)
             return Response(response="CAD session unavailable", status=503)
 
+        # The rotated session is already saved. Skip the dispatcher's default Web cookie.
+        request.session.can_save = False
         request.future_response.set_cookie(
             'session_id', sid, max_age=MAX_AGE_180_DAYS, httponly=True, samesite='Lax',
         )
