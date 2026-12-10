@@ -10,6 +10,7 @@ import logging
 from markupsafe import Markup
 from odoo import models, fields, api, _
 from odoo.exceptions import ValidationError, UserError
+from .ir_attachment import _COPY_REVISION_RELATIONS
 
 _logger = logging.getLogger(__name__)
 
@@ -282,6 +283,13 @@ class PlmDocumentRelations(models.Model):
         if self.env.su:
             return
         assemblies = parents.filtered("is_solidworks_assembly")
+        copy_context = self.env.context.get("_plm_revision_relation_copy")
+        if isinstance(copy_context, tuple) and len(copy_context) == 2 and copy_context[0] is _COPY_REVISION_RELATIONS:
+            source = parents.browse(copy_context[1])
+            assemblies = assemblies.filtered(lambda doc: not (
+                doc.engineering_state == "draft" and doc.engineering_code == source.engineering_code
+                and doc.engineering_revision > source.engineering_revision and doc.company_id == source.company_id
+            ))
         if assemblies:
             assemblies.check_access("write")
             assemblies._lock_checkout_documents()

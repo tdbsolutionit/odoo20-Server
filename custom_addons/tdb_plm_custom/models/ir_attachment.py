@@ -23,6 +23,7 @@ from odoo import models, fields, api, _
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 _logger = logging.getLogger(__name__)
+_COPY_REVISION_RELATIONS = object()
 
 
 class IrAttachment(models.Model):
@@ -1235,6 +1236,13 @@ class IrAttachment(models.Model):
             documents |= pending
         return documents
 
+    def download_structure(self, hostname, hostpws, latest=False):
+        self.ensure_one()
+        if not self.is_solidworks_assembly:
+            return super().download_structure(hostname, hostpws, latest=latest)
+        assembly = self.get_latest_version() if latest else self
+        return super(IrAttachment, assembly).download_structure(hostname, hostpws, latest=False)
+
     def _active_checkout_scope(self):
         rows = self._plm_checkouts()
         if any(len(rows.filtered(lambda row: row.documentid == doc)) != 1 for doc in self):
@@ -2308,23 +2316,35 @@ class IrAttachment(models.Model):
 
         return product
 
+    def _latest_assembly_child_revision(self, child, link_kind):
+        self.ensure_one()
+        if (self.engineering_state != "draft" or not self.is_solidworks_assembly
+                or link_kind not in ("HiTree", "RfTree") or not child.engineering_code
+                or child.document_type != "3d" or child.engineering_branch_parent_id):
+            return child
+        return self.env["ir.attachment"].search([
+            ("is_plm", "=", True),
+            ("engineering_code", "=", child.engineering_code),
+            ("company_id", "=", child.company_id.id),
+            ("document_type", "=", child.document_type),
+            ("engineering_branch_parent_id", "=", False),
+            ("engineering_state", "in", ("draft", "confirmed", "released")),
+            ("engineering_revision", ">", child.engineering_revision),
+            ("id", "!=", self.id),
+        ], order="engineering_revision desc, id desc", limit=1) or child
+
     def _refresh_child_revisions_for_bom(self):
         """Use the latest revision of each child code in a draft assembly."""
         self.ensure_one()
         if self.engineering_state != "draft":
             return 0
-        Document = self.env["ir.attachment"].sudo()
         updated = 0
         for relation in self.child_relation_ids:
             child = relation.child_id
             if relation.link_kind == "LyTree" or not child or not child.engineering_code:
                 continue
-            latest = Document.search([
-                ("is_plm", "=", True),
-                ("engineering_code", "=", child.engineering_code),
-                ("engineering_branch_parent_id", "=", False),
-            ], order="engineering_revision desc, id desc", limit=1)
-            if not latest or latest.engineering_revision <= child.engineering_revision:
+            latest = self._latest_assembly_child_revision(child, relation.link_kind)
+            if latest == child:
                 continue
             if self.child_relation_ids.filtered(
                 lambda other: other.id != relation.id and other.child_id == latest
@@ -2578,9 +2598,7 @@ class IrAttachment(models.Model):
     # 9. KẾ THỪA QUAN HỆ THAM CHIẾU PART CON KHI NÂNG REVISION CHO ASSEMBLY
     # =========================================================================
     def _inherit_child_relations_from_revision(self, old_doc):
-        """Kế thừa toàn bộ quan hệ tham chiếu con (HiTree, RfTree, LyTree) từ bản Revision cũ
-        sang bản Revision mới (self) mà KHÔNG làm tăng Revision của các Part con.
-        """
+        """Copy links to the new revision and resolve existing newer 3D children."""
         self.ensure_one()
         if not old_doc or not old_doc.exists() or old_doc.id == self.id:
             return 0
@@ -2594,23 +2612,34 @@ class IrAttachment(models.Model):
             return 0
 
         existing_rels = Rel.search([("parent_id", "=", self.id)])
-        existing_keys = {
-            (r.child_id.id, r.link_kind)
+        existing_links = {
+            (r.child_id.id, r.link_kind): r
             for r in existing_rels
             if r.child_id
         }
+        scheduled_keys = set(existing_links)
 
         vals_list = []
         for rel in old_rels:
-            if not rel.child_id or rel.child_id.id == self.id:
+            child = self._latest_assembly_child_revision(rel.child_id.with_env(self.env), rel.link_kind)
+            if not child or child.id == self.id:
                 continue
-            key = (rel.child_id.id, rel.link_kind)
-            if key in existing_keys:
+            key = (child.id, rel.link_kind)
+            copied_link = existing_links.get((rel.child_id.id, rel.link_kind))
+            if copied_link and child != rel.child_id:
+                copied_link = copied_link.with_context(skip_relation_audit=True)
+                if key in scheduled_keys:
+                    copied_link.unlink()
+                else:
+                    copied_link.write({"child_id": child.id})
+                    scheduled_keys.add(key)
                 continue
-            existing_keys.add(key)
+            if key in scheduled_keys:
+                continue
+            scheduled_keys.add(key)
             vals_list.append({
                 "parent_id": self.id,
-                "child_id": rel.child_id.id,
+                "child_id": child.id,
                 "configuration": rel.configuration,
                 "link_kind": rel.link_kind,
             })
@@ -2622,7 +2651,7 @@ class IrAttachment(models.Model):
                 body=Markup(
                     '<p style="margin-bottom: 2px;">'
                     'Đã kế thừa <strong>%(count)s</strong> liên kết tài liệu tham chiếu từ Revision <strong>%(old_rev)s</strong> '
-                    '(các chi tiết con giữ nguyên Revision hiện tại).'
+                    '(dùng Revision chi tiết con mới hơn nếu có).'
                     '</p>'
                 ) % {
                     "count": len(vals_list),
@@ -2658,7 +2687,7 @@ class IrAttachment(models.Model):
         if new_id:
             new_doc = self.browse(new_id)
             if new_doc.exists():
-                if new_doc.key_holder_id:
+                if new_doc.key_holder_id and not new_doc._plm_checkouts():
                     new_doc.sudo().with_context(
                         skip_released_freeze=True,
                         skip_key_holder_check=True,
@@ -2672,9 +2701,11 @@ class IrAttachment(models.Model):
         """Kế thừa _new_version (dùng bởi new_version / quy trình ECO của tdb_custom_plm):
         Đảm bảo kế thừa quan hệ tham chiếu con và làm sạch key_holder_id trên Revision mới.
         """
-        obj_new = super()._new_version(extra_values=extra_values)
+        self.ensure_one()
+        revision_copy = self.with_context(_plm_revision_relation_copy=(_COPY_REVISION_RELATIONS, self.id))
+        obj_new = super(IrAttachment, revision_copy)._new_version(extra_values=extra_values).with_env(self.env)
         if obj_new and obj_new.exists():
-            if obj_new.key_holder_id:
+            if obj_new.key_holder_id and not obj_new._plm_checkouts():
                 obj_new.sudo().with_context(
                     skip_released_freeze=True,
                     skip_key_holder_check=True,
@@ -2683,3 +2714,9 @@ class IrAttachment(models.Model):
             if self.id != obj_new.id:
                 obj_new._inherit_child_relations_from_revision(self)
         return obj_new
+
+    def _mark_workflow_release_now(self):
+        previous = self.filtered(lambda doc: doc.is_plm and doc.engineering_state == "undermodify")
+        if previous:
+            previous.engineering_writable = False
+        return super(IrAttachment, self - previous)._mark_workflow_release_now()
