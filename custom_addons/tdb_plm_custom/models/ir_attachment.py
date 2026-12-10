@@ -1895,25 +1895,57 @@ class IrAttachment(models.Model):
         """Lưu tài liệu CAD và giữ nguyên các chi tiết tham chiếu đã đóng băng."""
         self._check_cad_access_token()
         component_props, document_props, thread_code = clientArg[0]
+        hostname, pws_path = clientArg[1:3]
         document = self.getDocumentBrws(document_props).filtered('is_plm')
+        thread_rows = self.env['plm.dbthread'].search([
+            ('threadCode', '=', thread_code), ('create_uid', '=', self.env.uid), ('done', '=', False),
+        ]) if thread_code else self.env['plm.dbthread']
+        thread_documents = set(thread_rows.mapped('documement_name_version'))
+        if document and document.is_solidworks_assembly and document.engineering_state == 'undermodify':
+            target = self._cad_checkin_preflight_document(dict(document_props, HOST_NAME=hostname, HOST_PWS=pws_path))
+            if target != document and thread_documents.intersection(document._cad_save_thread_keys()):
+                component_code = component_props.get('engineering_code')
+                components = target.linkedcomponents.filtered(lambda part: (
+                    part.engineering_code == component_code
+                    and part.engineering_revision == target.engineering_revision
+                ))
+                if len(components) != 1:
+                    raise UserError(_("Không xác định được linh kiện của bản thảo '%s' để lưu Assembly.") % target.name)
+                target._lock_checkout_documents()
+                target._require_own_checkout()
+                normalized_component = dict(component_props, engineering_revision=components.engineering_revision)
+                normalized_document = dict(document_props, engineering_code=target.engineering_code,
+                                           engineering_revision=target.engineering_revision, name=target.name)
+                action, product_id, document_id = super().saveSingleLevel([
+                    (normalized_component, normalized_document, thread_code), *clientArg[1:],
+                ])
+                # The legacy CAD client registered the old revision in this save transaction.
+                # Keep its key for completion and consider it for the upload decision.
+                if action == 'jump' and document_id == target.id:
+                    candidate_rows = self.env['plm.dbthread'].search([
+                        ('documement_name_version', 'in', list(
+                            document._cad_save_thread_keys() | target._cad_save_thread_keys()
+                        )),
+                        ('done', '=', False),
+                    ])
+                    if candidate_rows and int(thread_code) == max(int(row.threadCode) for row in candidate_rows):
+                        action = 'upload'
+                return action, product_id, document_id
         if document and document.engineering_state in ('confirmed', 'released', 'obsoleted', 'undermodify'):
             _, component = self.env['product.product']._resolve_cad_part_revision(component_props)
             if component and component in document.linkedcomponents and self._is_cad_save_reference(
-                document, thread_code, clientArg[1], clientArg[2],
+                document, thread_documents, hostname, pws_path,
             ):
                 return 'jump', component.id, document.id
         return super().saveSingleLevel(clientArg)
 
+    def _cad_save_thread_keys(self):
+        self.ensure_one()
+        return {f'{value}_{self.engineering_revision}' for value in (self.engineering_code, self.name) if value}
+
     @api.model
-    def _is_cad_save_reference(self, document, thread_code, hostname, pws_path):
-        if not thread_code or not hostname or not pws_path:
-            return False
-        thread_documents = set(self.env['plm.dbthread'].search([
-            ('threadCode', '=', thread_code),
-            ('create_uid', '=', self.env.uid),
-            ('done', '=', False),
-        ]).mapped('documement_name_version'))
-        if f'{document.engineering_code}_{document.engineering_revision}' not in thread_documents:
+    def _is_cad_save_reference(self, document, thread_documents, hostname, pws_path):
+        if not hostname or not pws_path or not thread_documents.intersection(document._cad_save_thread_keys()):
             return False
         parents = self.env['plm.checkout'].search([
             ('userid', '=', self.env.uid),
@@ -1922,11 +1954,23 @@ class IrAttachment(models.Model):
             ('documentid.is_plm', '=', True),
             ('documentid.engineering_state', '=', 'draft'),
         ]).documentid
-        return any(
-            f'{parent.engineering_code}_{parent.engineering_revision}' in thread_documents
-            and document in parent.getDocBomFlatSql()
-            for parent in parents
-        )
+        for parent in parents.filtered('is_solidworks_assembly'):
+            if parent == document or parent.key_holder_id != self.env.user:
+                continue
+            if thread_documents.intersection(parent._cad_save_thread_keys()):
+                return True
+            previous = self.search([
+                ('is_plm', '=', True), ('engineering_code', '=', parent.engineering_code),
+                ('company_id', '=', parent.company_id.id), ('engineering_state', '=', 'undermodify'),
+                ('engineering_revision', '<', parent.engineering_revision),
+            ])
+            if any(thread_documents.intersection(old._cad_save_thread_keys())
+                   and self._cad_checkin_preflight_document({
+                       'id': old.id, 'HOST_NAME': hostname, 'HOST_PWS': pws_path,
+                   }) == parent
+                   for old in previous):
+                return True
+        return False
 
     @api.model
     def CheckIn2(self, request, default=None, force=False):

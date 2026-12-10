@@ -25,6 +25,30 @@ def _format_qty(qty):
 class MrpBom(models.Model):
     _inherit = "mrp.bom"
 
+    @api.model
+    def saveRelationNew(self, clientArgs):
+        parent_values, children = clientArgs
+        drawing_id, product_id, document_id = parent_values
+        parent = self.env["ir.attachment"].browse(document_id or drawing_id).exists()
+        if parent and parent.is_solidworks_assembly:
+            parent._check_cad_access_token()
+            parent.check_access("read")
+            if parent.engineering_state in ("confirmed", "released", "obsoleted", "undermodify"):
+                existing = {(rel.child_id.id, rel.link_kind) for rel in parent.child_relation_ids
+                            if rel.link_kind in ("HiTree", "RfTree")}
+                incoming = {
+                    (child_id, "RfTree" if attrs.get("RAW_COMP") else attrs.get("link_kind", "HiTree"))
+                    for _child_product, child_id, attrs in children if child_id
+                }
+                if existing == incoming:
+                    return True
+                parent._check_key_holder_permission()
+            parent._lock_checkout_documents()
+            parent._require_own_checkout()
+            if product_id and product_id not in parent.linkedcomponents.ids:
+                raise UserError(_("Linh kiện cha không thuộc revision Assembly '%s' đang Check-out.") % parent.name)
+        return super().saveRelationNew(clientArgs)
+
     # =========================================================================
     # FIELD-LEVEL TRACKING CHO BOM HEADER (HT-5) & RÀNG BUỘC SỐ NGUYÊN
     # =========================================================================
