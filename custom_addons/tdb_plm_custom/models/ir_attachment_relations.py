@@ -10,6 +10,7 @@ import logging
 from markupsafe import Markup
 from odoo import models, fields, api, _
 from odoo.exceptions import ValidationError, UserError
+from .ir_attachment import _COPY_REVISION_RELATIONS
 
 _logger = logging.getLogger(__name__)
 
@@ -217,6 +218,12 @@ class PlmDocumentRelations(models.Model):
                 ):
                     vals["link_kind"] = "LyTree"
 
+        self._check_assembly_structure_edit(
+            self.env["ir.attachment"].browse([
+                vals["parent_id"] for vals in vals_list
+                if vals.get("parent_id") and vals.get("link_kind", "HiTree") in ("HiTree", "RfTree")
+            ]),
+        )
         records = super().create(vals_list)
 
         # Kiểm toán quan hệ CAD & Bản vẽ (HT-5)
@@ -272,6 +279,22 @@ class PlmDocumentRelations(models.Model):
 
         return records
 
+    def _check_assembly_structure_edit(self, parents):
+        if self.env.su:
+            return
+        assemblies = parents.filtered("is_solidworks_assembly")
+        copy_context = self.env.context.get("_plm_revision_relation_copy")
+        if isinstance(copy_context, tuple) and len(copy_context) == 2 and copy_context[0] is _COPY_REVISION_RELATIONS:
+            source = parents.browse(copy_context[1])
+            assemblies = assemblies.filtered(lambda doc: not (
+                doc.engineering_state == "draft" and doc.engineering_code == source.engineering_code
+                and doc.engineering_revision > source.engineering_revision and doc.company_id == source.company_id
+            ))
+        if assemblies:
+            assemblies.check_access("write")
+            assemblies._lock_checkout_documents()
+            assemblies._require_own_checkout()
+
     def write(self, vals):
         """Tự động chuẩn hóa link_kind='LyTree' khi cập nhật sang bản vẽ 2D."""
         if "child_id" in vals and vals.get("link_kind", "HiTree") in (False, "HiTree"):
@@ -281,12 +304,23 @@ class PlmDocumentRelations(models.Model):
                 or (child.name and child.name.lower().endswith((".slddrw", ".dwg", ".dxf", ".pdf")))
             ):
                 vals["link_kind"] = "LyTree"
+        if {"parent_id", "child_id", "link_kind", "configuration"}.intersection(vals):
+            old_parents = self.filtered(lambda rel: rel.link_kind in ("HiTree", "RfTree")).parent_id
+            new_parents = self.filtered(
+                lambda rel: vals.get("link_kind", rel.link_kind) in ("HiTree", "RfTree"),
+            ).parent_id
+            if "parent_id" in vals:
+                new_parents = self.env["ir.attachment"].browse(vals["parent_id"] or []) if new_parents else new_parents
+            self._check_assembly_structure_edit(old_parents | new_parents)
         return super().write(vals)
 
     def unlink(self):
         """Khi gỡ bỏ liên kết quan hệ CAD (chi tiết con hoặc bản vẽ 2D):
         Thu thập thông tin và ghi nhận nhật ký kiểm toán vào Chatter trước khi xóa (HT-5).
         """
+        self._check_assembly_structure_edit(
+            self.filtered(lambda rel: rel.link_kind in ("HiTree", "RfTree")).parent_id,
+        )
         if self.env.context.get("skip_relation_audit"):
             return super().unlink()
 

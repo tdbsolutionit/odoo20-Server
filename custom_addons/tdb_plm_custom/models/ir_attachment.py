@@ -20,9 +20,10 @@ import json
 import logging
 from markupsafe import Markup
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 _logger = logging.getLogger(__name__)
+_COPY_REVISION_RELATIONS = object()
 
 
 class IrAttachment(models.Model):
@@ -167,8 +168,7 @@ class IrAttachment(models.Model):
         Chỉ áp dụng cho tài liệu PLM (is_plm = True).
         Chỉ kỹ sư giữ Key mới được quyền Check-in để ghi đè dữ liệu tệp lên hệ thống.
         Kể cả Quản trị viên (Admin) cũng phải có Key mới được Check-in.
-        Nếu tài liệu chưa có ai giữ Key, phải bấm nút 'Lock' để nhận quyền giữ Key trước.
-        Các kỹ sư khác chỉ có quyền Check-out tải file về máy trạm phục vụ tham chiếu.
+        Nếu tài liệu chưa có ai giữ Key, phải Check-out trước.
         Tài liệu đã Ban hành (released/obsoleted) bị khóa tuyệt đối, không được Check-in.
         """
         self._check_not_previous_revision()
@@ -193,7 +193,7 @@ class IrAttachment(models.Model):
             if not doc.key_holder_id:
                 raise UserError(_(
                     "Tài liệu '%s' hiện chưa có ai giữ Key. "
-                    "Vui lòng bấm nút 'Lock' để nhận quyền giữ Key trước khi Check-in!"
+                    "Vui lòng Check-out để nhận Key trước khi Check-in!"
                 ) % (doc.name or doc.engineering_code))
 
             if doc.key_holder_id != self.env.user:
@@ -201,7 +201,6 @@ class IrAttachment(models.Model):
                 raise UserError(_(
                     "Tài liệu '%s' hiện do kỹ sư '%s' giữ Key. "
                     "Chỉ người giữ Key mới có quyền Check-in để ghi đè dữ liệu. "
-                    "Bạn chỉ được quyền Check-out ở chế độ tham chiếu. "
                     "Vui lòng liên hệ kỹ sư '%s' hoặc Quản trị viên để chuyển giao Key."
                 ) % (doc.name or doc.engineering_code, key_holder_name, key_holder_name))
 
@@ -1058,8 +1057,14 @@ class IrAttachment(models.Model):
         Tài liệu đã Ban hành (released), Chờ duyệt (confirmed), Lỗi thời (obsoleted) hoặc thuộc Cụm máy cha đã Ban hành:
         Phải trả về 'check_out_released' theo đúng chuẩn OdooPLM gốc.
         """
-        self._clean_invalid_checkouts()
         for docBrws in self:
+            if docBrws.engineering_state == 'undermodify':
+                return docBrws.id, 'check_out_released', _(
+                    "Tài liệu '%(name)s' đang mở ở revision %(revision)s cũ. "
+                    "Hãy mở đúng revision Bản thảo trong Advanced Search rồi Check-out lại.",
+                    name=docBrws.name or docBrws.engineering_code,
+                    revision=docBrws.engineering_revision,
+                )
             if docBrws.engineering_state not in ['draft', False]:
                 msg = _("Unable to check-Out document %s that is in state %s") % (
                     docBrws.name or docBrws.engineering_code, docBrws.engineering_state
@@ -1072,6 +1077,8 @@ class IrAttachment(models.Model):
                 )
                 return docBrws.id, 'check_out_released', msg
 
+            if docBrws.is_plm and docBrws.key_holder_id and docBrws.key_holder_id != self.env.user:
+                return docBrws.id, 'check_out_by_user', docBrws._checkout_conflict(docBrws.key_holder_id)
             check_out, check_out_browser = docBrws.isCheckedOutByMeOr(host_name, host_pws)
             if check_out:
                 msg = _("Unable to check-Out document %s that is already checked Out By %s") % (
@@ -1088,34 +1095,191 @@ class IrAttachment(models.Model):
                     return docBrws.id, 'check_in', ''
         return False, 'not_found', 'No document found'
 
+    @api.model
+    def clientCanCheckOut(self, doc_attrs):
+        """Resolve the same CAD document for preflight and recursive check-out."""
+        if not doc_attrs:
+            return False, 'not_found', _("Không nhận được thông tin tài liệu CAD.")
+        attributes = doc_attrs if isinstance(doc_attrs, list) else [doc_attrs]
+        workstation = attributes[0]
+        hostname, pws_path = workstation.get("HOST_NAME", ""), workstation.get("HOST_PWS", "")
+        for values in attributes:
+            doc = self._legacy_cad_checkout_document(values, hostname=hostname, pws_path=pws_path)
+            if doc:
+                target = doc._cad_checkout_document_for_workspace(hostname, pws_path)
+                result = target.canCheckOut1(hostname, pws_path)
+                if result[1] != 'check_in' or target != doc:
+                    _logger.info("CAD checkout preflight: requested_id=%r requested_revision=%r resolved_id=%s "
+                                 "resolved_revision=%s state=%s result=%s",
+                                 values.get("id") or values.get("_id") or values.get("documentID"),
+                                 values.get("engineering_revision"), target.id, target.engineering_revision,
+                                 target.engineering_state, result[1])
+                return result
+        _logger.info("CAD checkout preflight unresolved: requested_id=%r requested_revision=%r",
+                     workstation.get("id") or workstation.get("_id") or workstation.get("documentID"),
+                     workstation.get("engineering_revision"))
+        return False, 'not_found', _("Không xác định được revision của tài liệu CAD. "
+                                     "Hãy chọn đúng revision trong Advanced Search rồi mở lại.")
+
+    def _plm_checkouts(self):
+        return self.env["plm.checkout"].sudo().search([("documentid", "in", self.ids)])
+
+    @api.depends("key_holder_id", "checkout_ids.userid")
+    def _get_checkout_state(self):
+        super()._get_checkout_state()
+        for doc in self.filtered("key_holder_id"):
+            doc.checkout_user = doc.key_holder_id.display_name
+
+    def _lock_checkout_documents(self):
+        if self and len(self.try_lock_for_update(allow_referencing=True)) != len(self):
+            raise UserError(_("Tài liệu đang được cập nhật. Vui lòng thử lại."))
+        self.invalidate_recordset()
+
+    def _checkout_conflict(self, holder):
+        self.ensure_one()
+        return _("Tài liệu '%(document)s' đang được kỹ sư '%(holder)s' giữ Key hoặc Check-out.",
+                 document=self.name or self.engineering_code, holder=holder.display_name)
+
+    @api.model
+    def _cad_document_opened_in_workspace(self, code, hostname, pws_path):
+        if not code or not hostname or not pws_path:
+            return self.browse()
+        opened = self.env["plm.cad.open"].sudo().search([
+            ("userid", "=", self.env.uid),
+            ("operation_type", "=", "open"),
+            ("engineering_code", "=", code),
+            ("hostname", "=", hostname),
+            ("pws_path", "=", pws_path),
+        ], order="create_date desc, id desc", limit=1)
+        return self.search([("id", "=", opened.document_id.id), ("is_plm", "=", True)]) if opened else self.browse()
+
+    def _cad_checkout_document_for_workspace(self, hostname, pws_path, require_same_content=True):
+        """Resolve a stale Assembly ID from the last exact open in this CAD workspace."""
+        self.ensure_one()
+        if not self.is_solidworks_assembly or self.engineering_state != "undermodify":
+            return self
+        draft = self._cad_document_opened_in_workspace(self.engineering_code, hostname, pws_path)
+        if (draft and draft.engineering_state == "draft" and draft.engineering_revision > self.engineering_revision
+                and draft.company_id == self.company_id and draft.name == self.name
+                and (not require_same_content or (
+                    self.checksum and draft.checksum == self.checksum and draft.file_size == self.file_size
+                ))):
+            return draft
+        return self
+
+    def _check_checkout_candidate(self, user_id):
+        self.check_access("write")
+        self._check_not_previous_revision()
+        if self.engineering_state not in ("draft", False) or self.is_parent_frozen:
+            raise UserError(_("Không thể Check-out tài liệu '%s' ở trạng thái hiện tại.") % self.display_name)
+        if self.key_holder_id and self.key_holder_id.id != user_id:
+            raise UserError(self._checkout_conflict(self.key_holder_id))
+
+    def _checkout_documents(self, documents, hostname, pws_path):
+        self.ensure_one()
+        documents |= self
+        documents._lock_checkout_documents()
+        existing = documents._plm_checkouts()
+        references = (documents - self)._readonly_checkout_references()
+        documents -= references
+        independent = existing.filtered(lambda row: (
+            row.documentid == self and not row.checkout_root_id and documents == self
+        ))
+        own = existing.filtered(lambda row: row.userid == self.env.user
+                                 and (row.checkout_root_id == self or row in independent))
+        conflicts = existing - own
+        if conflicts:
+            raise UserError(conflicts[0].documentid._checkout_conflict(conflicts[0].userid))
+        for doc in documents:
+            doc._check_checkout_candidate(self.env.uid)
+        if own:
+            if own.documentid != documents:
+                raise UserError(_("Lượt Check-out của '%s' đã có phạm vi khác. Hãy kết thúc lượt hiện tại trước.") % self.name)
+            documents.filtered(lambda doc: not doc.key_holder_id).sudo().write({"key_holder_id": self.env.uid})
+            return own
+        checkout_model = self.env["plm.checkout"]
+        checkout_model.check_access("create")
+        return checkout_model.sudo().create([
+            {"documentid": doc.id, "userid": self.env.uid, "hostname": hostname,
+             "hostpws": pws_path, "checkout_root_id": self.id if len(documents) > 1 else False}
+            for doc in documents
+        ])
+
+    def _readonly_checkout_references(self):
+        return self.filtered(lambda doc: doc.engineering_state in ("released", "obsoleted", "undermodify")
+                             or doc.is_parent_frozen)
+
+    key_transfer_root_id = fields.Many2one("ir.attachment", index=True, copy=False, ondelete="restrict")
+
+    def _key_scope(self):
+        self.ensure_one()
+        checkout = self._plm_checkouts()._checkout_scope()
+        root = self.key_transfer_root_id or checkout.checkout_root_id.with_env(self.env)
+        reserved = self.sudo().search([("key_transfer_root_id", "=", root.id)]) if root else self.browse()
+        return self | checkout.documentid.with_env(self.env) | reserved.with_env(self.env)
+
+    def _cad_checkout_tree(self):
+        self.ensure_one()
+        if self.key_transfer_root_id:
+            if self.key_transfer_root_id != self:
+                raise UserError(_("Hãy Check-out cụm Assembly '%s' để nhận cả lượt được bàn giao.") %
+                                self.key_transfer_root_id.display_name)
+            return self._key_scope()
+        documents = self
+        pending = self
+        relations = self.env["ir.attachment.relation"].sudo()
+        while pending:
+            children = relations.search([
+                ("parent_id", "in", pending.ids), ("link_kind", "in", ("HiTree", "RfTree")),
+            ]).child_id.with_env(self.env)
+            pending = children - documents
+            documents |= pending
+        return documents
+
+    def download_structure(self, hostname, hostpws, latest=False):
+        self.ensure_one()
+        if not self.is_solidworks_assembly:
+            return super().download_structure(hostname, hostpws, latest=latest)
+        assembly = self.get_latest_version() if latest else self
+        return super(IrAttachment, assembly).download_structure(hostname, hostpws, latest=False)
+
+    def _active_checkout_scope(self):
+        rows = self._plm_checkouts()
+        if any(len(rows.filtered(lambda row: row.documentid == doc)) != 1 for doc in self):
+            raise UserError(_("Bạn chưa Check-out tài liệu này. Vui lòng Check-out trước khi Check-in."))
+        return rows._checkout_scope()
+
+    def _require_own_checkout(self):
+        self._check_key_holder_permission()
+        rows = self._plm_checkouts()
+        for doc in self:
+            matches = rows.filtered(lambda row: row.documentid == doc and row.userid == self.env.user)
+            if len(matches) != 1:
+                raise UserError(_("Bạn chưa Check-out tài liệu này. Vui lòng Check-out trước khi Check-in."))
+
     def checkout(self, hostName, hostPws, showError=True, user_id=False):
         """Khóa tài liệu Check-out:
         Chặn đứng Check-out nếu tài liệu đã Ban hành (released), Chờ duyệt (confirmed), Lỗi thời (obsoleted)
         hoặc thuộc Cụm máy cha đã Ban hành.
         """
         self._check_cad_access_token()
-        for doc in self:
-            if doc.engineering_state not in ['draft', False]:
-                state_desc = "Đã ban hành" if doc.engineering_state == 'released' else ("Đang chờ duyệt" if doc.engineering_state == 'confirmed' else "Lỗi thời")
-                msg = _("Tài liệu '%s' đang ở trạng thái %s (%s) nên không thể Check-out.") % (
-                    doc.name or doc.engineering_code, state_desc, doc.engineering_state
-                )
-                if showError:
-                    raise UserError(msg)
-                return False, msg
-
-            if doc.is_parent_frozen:
-                msg = _("Tài liệu '%s' thuộc Cụm máy cha '%s' đã ở trạng thái Ban hành / Đóng băng nên không thể Check-out.") % (
-                    doc.name or doc.engineering_code, doc.parent_released_name
-                )
-                if showError:
-                    raise UserError(msg)
-                return False, msg
-
-        if not user_id:
-            user_id = self.env.uid
-
-        return super().checkout(hostName, hostPws, showError=showError, user_id=user_id)
+        if not self.filtered("is_plm"):
+            return super().checkout(hostName, hostPws, showError=showError, user_id=user_id)
+        self.ensure_one()
+        try:
+            with self.env.cr.savepoint():
+                if user_id and user_id != self.env.uid:
+                    raise UserError(_("Không thể Check-out thay người khác."))
+                target = self._cad_checkout_document_for_workspace(hostName, hostPws)
+                existing = target._plm_checkouts()
+                retry = existing.filtered(lambda row: row.checkout_root_id == target and row.userid == self.env.user)
+                documents = retry._checkout_scope().documentid.with_env(self.env) if retry else target._cad_checkout_tree()
+                rows = target._checkout_documents(documents, hostName, hostPws)
+                return rows.filtered(lambda row: row.documentid == target).id, ""
+        except (UserError, AccessError) as exc:
+            if showError:
+                raise
+            return False, str(exc)
 
     def action_web_checkout(self):
         """Cho phép kỹ sư bấm Check-out trực tiếp trên Web Browser để lấy file."""
@@ -1133,99 +1297,58 @@ class IrAttachment(models.Model):
         }
 
     def _check_in(self):
-        """Kế thừa _check_in:
-        1. Kiểm tra quyền giữ Key độc quyền (chỉ người giữ Key mới được Check-in).
-        2. Tự động lưu duy nhất 1 snapshot lịch sử phiên bản.
-        3. Giải phóng bản ghi check-out của người dùng này (kể cả khi file_size == 0).
-        Người giữ Key sau khi Check-in vẫn tiếp tục giữ quyền Key cho tài liệu này.
-        """
-        self._check_key_holder_permission()
-
-        for doc in self:
-            # 1. Tạo snapshot lịch sử phiên bản duy nhất
-            doc._create_document_history_snapshot(
-                description=_("Lưu khi Check-in bản vẽ"),
-                user_id=self.env.user
-            )
-
-            # 2. Xóa bản ghi plm.checkout của chính người này để giải phóng trạng thái khóa
-            checkout_records = self.env['plm.checkout'].sudo().search([
-                ('documentid', '=', doc.id),
-                ('userid', '=', self.env.user.id)
-            ])
-            if checkout_records:
-                checkout_records.with_context(skip_checkin_audit=True).unlink()
-
-            doc.write({'engineering_writable': False})
-
-        # 3. Gọi super để PLM thực hiện các logic cơ sở khác (tránh bị chặn khi file_size <= 0)
-        try:
-            super()._check_in()
-        except Exception as e:
-            _logger.info(f"[TDB PLM] Base _check_in note: {e}")
-
+        if not self.filtered("is_plm"):
+            return super()._check_in()
+        self.ensure_one()
+        self._finish_plm_checkout(self)
         return True
 
+    def _finish_plm_checkout(self, selected):
+        """Validate and finish complete check-out scopes inside one transaction."""
+        selected.check_access("write")
+        selected._check_key_holder_permission()
+        scope = selected._active_checkout_scope()
+        documents = scope.documentid.with_env(self.env)
+        if scope.checkout_root_id - self:
+            raise UserError(_("Check in the Assembly root to finish its check-out."))
+        documents._lock_checkout_documents()
+        if scope != selected._active_checkout_scope():
+            raise UserError(_("The check-out changed. Please retry."))
+        documents.check_access("write")
+        documents._require_own_checkout()
+        for doc in documents:
+            if doc.engineering_state not in ("draft", False) or doc.has_error or not doc.name or not doc.file_size:
+                raise UserError(_("Cannot check in '%s'. Verify the document state and the last CAD save.") % doc.name)
+        documents._create_document_history_snapshot(
+            description=_("Lưu khi Check-in bản vẽ"), user_id=self.env.user,
+        )
+        scope.unlink()
+        return documents
+
     def action_web_checkin(self):
-        """Cho phép kỹ sư giữ Key bấm Check-in trực tiếp trên Web Browser."""
         self.ensure_one()
-        self.check_access('write')
-        if not self.try_lock_for_update(allow_referencing=True):
-            raise UserError(_("Tài liệu đang được cập nhật. Vui lòng thử Check-in lại."))
-        self.invalidate_recordset()
-
-        self._check_not_previous_revision()
-        checkouts = self.env['plm.checkout'].sudo().search([('documentid', '=', self.id)])
-        if self.env.user not in checkouts.userid:
-            has_history = self.env['plm.document.history'].sudo().search_count([
-                ('document_id', '=', self.id),
-            ], limit=1)
-            first_checkin = self.is_plm and not has_history and not checkouts and (
-                self.key_holder_id == self.env.user or (not self.key_holder_id and self.create_uid == self.env.user)
-            )
-            if not first_checkin:
-                self._check_key_holder_permission()
-                raise UserError(_("Bạn chưa Check-out tài liệu này. Vui lòng Check-out trước khi Check-in."))
-            if not self.key_holder_id and self.engineering_state == 'draft':
-                self.action_lock_key()
-
-        self._check_key_holder_permission()
-
-        # _check_in() đã tự động tạo 1 snapshot duy nhất và xóa checkout
         self.with_context(is_web_operation=True)._check_in()
+        return {"type": "ir.actions.client", "tag": "reload"}
 
-        return {
-            'type': 'ir.actions.client',
-            'tag': 'reload',
-        }
+    is_solidworks_assembly = fields.Boolean(compute="_compute_is_solidworks_assembly")
+
+    @api.depends("name", "is_plm")
+    def _compute_is_solidworks_assembly(self):
+        for doc in self:
+            doc.is_solidworks_assembly = doc.is_plm and (doc.name or "").lower().endswith(".sldasm")
 
     def action_web_undo_checkout(self):
-        """Hủy Check-out: Giải phóng phiên khóa Check-out của chính người dùng hiện tại mà không lưu thay đổi."""
         self.ensure_one()
-        # Dọn dẹp lỗi dbthread cũ nếu có để không bị kẹt trạng thái has_error
-        try:
-            key = f"{self.engineering_code}_{self.engineering_revision}"
-            threads = self.env['plm.dbthread'].sudo().search([('name', '=', key)])
-            if threads:
-                threads.write({'error_message': False})
-        except Exception as e:
-            _logger.debug(f"[TDB PLM] Clear dbthread error: {e}")
-
-        checkout_records = self.env['plm.checkout'].sudo().search([
-            ('documentid', '=', self.id),
-            ('userid', '=', self.env.uid)
-        ])
-        if checkout_records:
-            checkout_records.with_context(skip_error_check=True, skip_checkin_audit=True).unlink()
-            self.write({'engineering_writable': False})
-            self.message_post(
-                body=Markup(_("<p>Hủy Check-out<br/>Người thực hiện: %s</p>")) % self.env.user.name,
-                message_type='notification'
-            )
-        return {
-            'type': 'ir.actions.client',
-            'tag': 'reload',
-        }
+        self.check_access("write")
+        self._check_key_holder_permission()
+        scope = self._active_checkout_scope()
+        documents = scope.documentid.with_env(self.env)
+        documents._lock_checkout_documents()
+        documents._require_own_checkout()
+        scope.with_context(skip_checkin_audit=True).unlink()
+        self.message_post(body=_("Hủy Check-out"), message_type="notification")
+        documents._notify_plm_document_update()
+        return {"type": "ir.actions.client", "tag": "reload"}
 
     def action_clear_error(self):
         """Xóa trạng thái lỗi lưu tệp (has_error / S.ERR) để mở khóa tài liệu."""
@@ -1247,33 +1370,14 @@ class IrAttachment(models.Model):
     # 5. KHÓA LẤY KEY (LOCK), FORCE UNLOCK & BÀN GIAO KEY
     # =========================================================================
     def action_lock_key(self):
-        """Khóa lấy Key (Lock): Kỹ sư/Quản trị viên nhận quyền giữ Key khi tài liệu chưa có ai giữ Key."""
-        self.ensure_one()
-        self._check_not_previous_revision()
-        if self.engineering_state in ['released', 'obsoleted']:
-            raise UserError(_("Tài liệu '%s' đã ở trạng thái Ban hành (%s). Không thể khóa lấy Key.") % (
-                self.name or self.engineering_code, self.engineering_state
-            ))
-        if self.is_parent_frozen:
-            raise UserError(_("Tài liệu '%s' thuộc Cụm máy cha '%s' đã ở trạng thái Ban hành / Đóng băng. Không thể khóa lấy Key.") % (
-                self.name or self.engineering_code, self.parent_released_name
-            ))
-        if self.key_holder_id:
-            raise UserError(_("Tài liệu '%s' hiện đã có người giữ Key (%s).") % (
-                self.name or self.engineering_code, self.key_holder_id.name
-            ))
-        self.sudo().write({'key_holder_id': self.env.user.id})
-        self.message_post(
-            body=Markup(_(
-                "<p>"
-                "Khóa lấy Key (Lock)<br/>"
-                "Kỹ sư nhận Key: %s<br/>"
-                "Trạng thái: Đã nhận quyền giữ Key độc quyền (được phép Check-in cập nhật bản vẽ)."
-                "</p>"
-            )) % self.env.user.name,
-            message_type='notification'
-        )
-        return {'type': 'ir.actions.client', 'tag': 'reload'}
+        """Keep old RPC callers on the exclusive check-out workflow."""
+        return self.action_web_checkout()
+
+    def action_transfer_key(self):
+        return self.with_context(tdb_key_action="to_user").action_open_transfer_key_wizard()
+
+    def action_unlock_key(self):
+        return self.with_context(tdb_key_action="release").action_open_transfer_key_wizard()
 
     def action_force_unlock(self):
         """Phá khóa cưỡng chế / Chuyển giao Key dành cho Quản trị viên PLM hoặc Trưởng phòng."""
@@ -1283,7 +1387,7 @@ class IrAttachment(models.Model):
         """Mở popup chuyển giao quyền giữ Key (Force Unlock cho Admin khi không giữ Key, Unlock cho người giữ Key)."""
         self.ensure_one()
         self._check_not_previous_revision()
-        if self.engineering_state in ['released', 'obsoleted']:
+        if self.engineering_state not in ('draft', False):
             raise UserError(_("Tài liệu '%s' đã ở trạng thái Ban hành (%s). Không thể chuyển giao hoặc mở khóa Key.") % (
                 self.name or self.engineering_code, self.engineering_state
             ))
@@ -1295,7 +1399,9 @@ class IrAttachment(models.Model):
         is_holder = (self.key_holder_id == self.env.user)
         force_unlock = self.env.context.get('tdb_force_unlock', False)
 
-        if not is_admin and (force_unlock or not is_holder):
+        if force_unlock and (not is_admin or is_holder or not self.key_holder_id):
+            raise UserError(_("Quản trị viên chỉ được Buộc mở khóa khi người khác đang giữ Key."))
+        if not is_holder and not force_unlock:
             raise UserError(_("Bạn không có quyền chuyển giao hoặc mở khóa Key. Chỉ Quản trị viên PLM hoặc người đang giữ Key mới được phép thực hiện."))
 
         title = _("Unlock") if is_holder and not force_unlock else _("Force Unlock")
@@ -1309,6 +1415,8 @@ class IrAttachment(models.Model):
                 'default_document_id': self.id,
                 'default_current_key_holder_id': self.key_holder_id.id if self.key_holder_id else False,
                 'tdb_force_unlock': force_unlock,
+                'default_transfer_type_holder': self.env.context.get('tdb_key_action', 'to_user'),
+                'default_transfer_type_admin': 'release',
             }
         }
 
@@ -1355,21 +1463,53 @@ class IrAttachment(models.Model):
         return self.browse()
 
     @api.model
+    def _cad_checkin_preflight_document(self, values):
+        """Resolve legacy Assembly metadata using the caller's active CAD checkout."""
+        document = self._resolve_cad_doc(values)
+        if (not document or not document.exists() or not document.is_solidworks_assembly
+                or document.engineering_state != "undermodify"):
+            return document
+        document.check_access("read")
+        domain = [
+            ("userid", "=", self.env.uid),
+            ("documentid.engineering_code", "=", document.engineering_code),
+            ("documentid.engineering_state", "=", "draft"),
+            ("documentid.key_holder_id", "=", self.env.uid),
+            ("hostname", "!=", False), ("hostpws", "!=", False),
+        ]
+        for field, key in (("hostname", "HOST_NAME"), ("hostpws", "HOST_PWS")):
+            if values.get(key):
+                domain.append((field, "=", values[key]))
+        rows = self.env["plm.checkout"].sudo().search(domain, limit=2)
+        if len(rows) != 1:
+            return document
+        target = document._cad_checkout_document_for_workspace(rows.hostname, rows.hostpws, require_same_content=False)
+        if target.id != rows.documentid.id:
+            return document
+        cad_checkout = self.env["plm.cad.open"].sudo().search_count([
+            ("document_id", "=", target.id),
+            ("userid", "=", self.env.uid),
+            ("operation_type", "=", "check-out"),
+            ("hostname", "=", rows.hostname),
+            ("pws_path", "=", rows.hostpws),
+            ("create_date", ">=", rows.create_date),
+        ], limit=1)
+        return target if cad_checkout else document
+
+    @api.model
     def preCheckInRecursive_all(self, doc_props):
-        """Chặn Check-in trước khi CAD client mở giao diện Check-in nếu tài liệu đã Ban hành hoặc không giữ Key."""
         self._check_cad_access_token()
-        if doc_props and len(doc_props) > 0:
-            dict_props = json.loads(doc_props[0]) if isinstance(doc_props[0], str) else doc_props[0]
-            root_id = self._resolve_cad_doc(dict_props)
-            if root_id:
-                if root_id.engineering_state in ['confirmed', 'released', 'obsoleted']:
-                    state_desc = "Đã ban hành" if root_id.engineering_state == 'released' else ("Đang chờ duyệt" if root_id.engineering_state == 'confirmed' else "Lỗi thời")
-                    raise UserError(_(
-                        "Tài liệu '%s' đang ở trạng thái %s (%s). "
-                        "Không được phép Check-in hoặc cập nhật bản vẽ!"
-                    ) % (root_id.name or root_id.engineering_code, state_desc, root_id.engineering_state))
-                root_id._check_key_holder_permission()
-        return super().preCheckInRecursive_all(doc_props)
+        if not doc_props:
+            return super().preCheckInRecursive_all(doc_props)
+        values = json.loads(doc_props[0]) if isinstance(doc_props[0], str) else doc_props[0]
+        root = self._cad_checkin_preflight_document(values)
+        if not root:
+            return super().preCheckInRecursive_all(doc_props)
+        root._check_key_holder_permission()
+        normalized = dict(values, _id=root.id)
+        self._set_checkout_payload_revision(normalized, root)
+        _logger.info("CAD check-in preflight: root_id=%s revision=%s", root.id, root.engineering_revision)
+        return super().preCheckInRecursive_all([json.dumps(normalized), *doc_props[1:]])
 
     @api.model
     def preCheckInRecursive(self, doc_props, **kwargs):
@@ -1453,40 +1593,60 @@ class IrAttachment(models.Model):
 
     @api.model
     def CheckInRecursive(self, request, default=None):
-        """Check in the requested revision and its related documents."""
         self._check_cad_access_token()
-
-        doc_args, _listed_files, selection = request
-        target_doc = self.search([
-            ('engineering_code', '=', doc_args.get('engineering_code')),
-            ('engineering_revision', '=', doc_args.get('engineering_revision')),
-        ], limit=1)
-        if not target_doc or not target_doc.name or target_doc.file_size <= 0:
+        doc = self._exact_cad_checkout_document(request[0])
+        if not doc:
             return []
-        target_doc._check_key_holder_permission()
-        if not target_doc.isCheckedOutByMe():
-            target_doc.checkout(doc_args.get('hostname') or 'SolidWorks CAD', 'pws', showError=False)
-            if not target_doc.isCheckedOutByMe():
-                return []
+        return doc._finish_plm_checkout(doc).read(["name"])
 
-        doc_ids = self.getRelatedAllLevelDocumentsTree(target_doc)
-        if selection in (2, -2):
-            doc_ids = self._getlastrev(doc_ids)
-        documents = self.browse(doc_ids)
-        checkouts = self.env['plm.checkout'].search([
-            ('documentid', 'in', documents.ids), ('userid', '=', self.env.uid),
-        ])
-        checked_in = checkouts.documentid
-        checked_in._check_key_holder_permission()
-        errors = documents.filtered('has_error')
-        if errors:
-            raise UserError('\n'.join(errors.mapped('engineering_code')))
-        result = documents.read(['name'])
-        checkouts.unlink()
-        checked_in.with_context(force_create_snapshot=True)._create_document_history_snapshot(
-            description=_("Check-in từ SolidWorks CAD"), user_id=self.env.user,
-        )
-        return result
+    @api.model
+    def _exact_cad_checkout_document(self, values):
+        domain = [("is_plm", "=", True)]
+        doc_id = values.get("id") or values.get("ent_id") or values.get("_id") or values.get("documentID")
+        if doc_id:
+            domain.append(("id", "=", doc_id))
+        elif values.get("engineering_code"):
+            domain.append(("engineering_code", "=", values["engineering_code"]))
+            revision = values.get("engineering_revision")
+            if revision is not None and revision is not False and revision != "":
+                domain.append(("engineering_revision", "=", revision))
+        else:
+            return self.browse()
+        docs = self.search(domain, limit=2)
+        return docs if len(docs) == 1 else self.browse()
+
+    @api.model
+    def _legacy_cad_checkout_document(self, values, scope=None, hostname="", pws_path=""):
+        """Use the document code and revision used by the legacy checkout RPC."""
+        code = values.get("engineering_code")
+        revision = values.get("engineering_revision")
+        domain = [("is_plm", "=", True)]
+        if scope is not None:
+            domain.append(("id", "in", scope.ids))
+        download_id = values.get("ent_id")
+        if download_id:
+            selected = self.search(domain + [("id", "=", download_id)], limit=1)
+            if selected and (not code or selected.engineering_code == code):
+                return selected
+            return self.browse()
+        if code and revision is not None and revision is not False and revision != "":
+            domain.extend([("engineering_code", "=", code), ("engineering_revision", "=", revision)])
+            matches = self.search(domain, limit=2)
+            if len(matches) <= 1:
+                return matches
+            doc = self._exact_cad_checkout_document(values)
+            return doc if doc and doc in self.search(domain + [("id", "=", doc.id)], limit=1) else self.browse()
+        explicit_id = values.get("id") or values.get("ent_id") or values.get("_id") or values.get("documentID")
+        if explicit_id:
+            doc = self._exact_cad_checkout_document(values)
+            return doc if doc and (scope is None or doc in scope) else self.browse()
+        if not code:
+            return self.browse()
+        if scope is not None:
+            matches = self.search(domain + [("engineering_code", "=", code)], limit=2)
+            return matches if len(matches) == 1 else self.browse()
+        return (self._cad_document_opened_in_workspace(code, hostname, pws_path)
+                or self._exact_cad_checkout_document(values))
 
     @api.model
     def preCheckOutRecursive(self, comp_vals=""):
@@ -1494,152 +1654,123 @@ class IrAttachment(models.Model):
         self._check_cad_access_token()
         if not comp_vals or (isinstance(comp_vals, str) and not comp_vals.strip()):
             return json.dumps([])
-        if isinstance(comp_vals, (list, dict)):
-            comp_vals = json.dumps(comp_vals)
         try:
-            return super().preCheckOutRecursive(comp_vals)
+            payload = json.loads(comp_vals) if isinstance(comp_vals, str) else comp_vals
+            resolved_ids = set()
+            for _component, values, _relation in payload:
+                hostname, pws_path = values.get("HOST_NAME", ""), values.get("HOST_PWS", "")
+                doc = self._legacy_cad_checkout_document(values, hostname=hostname, pws_path=pws_path)
+                if doc:
+                    target = doc._cad_checkout_document_for_workspace(hostname, pws_path)
+                    self._set_checkout_payload_revision(values, target)
+                    if target.engineering_state == "draft" and (
+                        target != doc or target == self._cad_document_opened_in_workspace(
+                            target.engineering_code, hostname, pws_path
+                        )
+                    ):
+                        resolved_ids.add(target.id)
+            result = json.loads(super().preCheckOutRecursive(json.dumps(payload)))
+            for item in result:
+                doc = self._exact_cad_checkout_document(item)
+                if doc and doc.key_holder_id and doc.key_holder_id != self.env.user:
+                    item.update(checkout=False, err_msg=doc._checkout_conflict(doc.key_holder_id))
+                elif doc and doc.id in resolved_ids and item.get("newer"):
+                    item.update(checkout=True, newer=False, err_msg="")
+            return json.dumps(result)
         except Exception as e:
             _logger.warning(f"[TDB PLM] preCheckOutRecursive warning: {e}")
             return json.dumps([])
 
+    @staticmethod
+    def _set_checkout_payload_revision(values, document):
+        values.update(id=document.id, name=document.name, engineering_code=document.engineering_code,
+                      engineering_revision=document.engineering_revision)
+        for key in ("ent_id", "_id", "documentID"):
+            if key in values:
+                values[key] = document.id
+
     @api.model
     def CheckOutRecursive(self, structure="", pws_path="", hostname="", force=False):
-        """Kế thừa CheckOutRecursive:
-        1. Kiểm tra Access Token CAD SolidWorks.
-        2. Bẫy lỗi JSONDecodeError khi SolidWorks truyền structure trống hoặc không hợp lệ.
-        3. Phục hồi cấu trúc CAD từ tài liệu xác định được qua pws_path nếu structure rỗng.
-        4. Đảm bảo bản ghi plm.checkout được tạo thành công trên hệ thống.
-        """
         self._check_cad_access_token()
-
-        parsed_structure = []
-        if structure and isinstance(structure, str) and structure.strip():
-            try:
-                loaded = json.loads(structure)
-                if isinstance(loaded, list):
-                    parsed_structure = loaded
-                elif isinstance(loaded, dict):
-                    parsed_structure = [loaded]
-            except Exception as e:
-                _logger.warning(f"[TDB PLM] CheckOutRecursive parse warning: {structure!r} - {e}")
-        elif isinstance(structure, list):
-            parsed_structure = structure
-        elif isinstance(structure, dict):
-            parsed_structure = [structure]
-
-        fallback_documents = self.browse()
-        target_doc = self.browse()
-        if not parsed_structure and pws_path:
-            file_name = os.path.basename(pws_path)
-            base_code = os.path.splitext(file_name)[0]
-            clean_code = base_code.split(' (')[0].strip()
-
-            target_doc = self.search([
-                ('is_plm', '=', True),
-                '|', '|',
-                ('name', '=', file_name),
-                ('engineering_code', '=', base_code),
-                ('engineering_code', '=', clean_code),
-            ], order="engineering_revision desc, id desc", limit=1)
-
-        elif len(parsed_structure) == 1:
-            root = parsed_structure[0]
-            if root.get('checkout', True):
-                identity = [('engineering_code', '=', root['engineering_code'])] if root.get('engineering_code') else [('name', '=', root.get('name'))]
+        try:
+            payload = json.loads(structure) if isinstance(structure, str) and structure.strip() else structure
+        except ValueError:
+            return json.dumps([])
+        if isinstance(payload, dict):
+            payload = [payload]
+        if not payload and pws_path:
+            path = pws_path.replace(chr(92), "/")
+            filename = os.path.basename(path)
+            code, extension = os.path.splitext(filename)
+            if extension.lower() in (".sldasm", ".sldprt", ".slddrw"):
                 matches = self.search([
-                    ('is_plm', '=', True),
-                    ('engineering_revision', '=', root.get('engineering_revision', 0)),
-                    *identity,
-                ], limit=2)
-                if len(matches) == 1 and (matches.name or '').lower().endswith('.sldasm'):
-                    target_doc = matches
-
-        if target_doc:
-            fallback_documents = target_doc
-            if (target_doc.name or '').lower().endswith('.sldasm'):
-                child_ids = self.getRelatedHiTree(target_doc.id)
-                children = self.search([('id', 'in', child_ids), ('is_plm', '=', True)])
-                fallback_documents |= children
-            parsed_structure = [
-                {
-                    'engineering_code': document.engineering_code or document.name,
-                    'engineering_revision': document.engineering_revision,
-                    'name': document.name,
-                    'checkout': True,
-                    'err_msg': '',
-                }
-                for document in fallback_documents
-            ]
-            _logger.info(
-                "CAD recursive checkout recovered %s documents from %s",
-                len(fallback_documents), target_doc.name,
-            )
-
-        if not parsed_structure:
-            _logger.info(f"[TDB PLM] CheckOutRecursive: Structure rỗng và không tìm thấy file từ pws_path={pws_path!r}")
+                    ("is_plm", "=", True), "|", ("name", "=", filename),
+                    ("engineering_code", "in", [code, code.split(" (", 1)[0].strip()]),
+                ])
+                if len(matches) > 1:
+                    candidates = self.browse()
+                    workspace = os.path.dirname(path).replace("/", chr(92)) if chr(92) in pws_path else os.path.dirname(path)
+                    for engineering_code in set(matches.mapped("engineering_code")):
+                        candidates |= self._cad_document_opened_in_workspace(engineering_code, hostname, workspace)
+                    matches &= candidates
+                if len(matches) == 1:
+                    item = {"is_root": True}
+                    self._set_checkout_payload_revision(item, matches)
+                    payload = [item]
+        if not isinstance(payload, list) or not payload or not all(isinstance(item, dict) for item in payload):
             return json.dumps([])
 
-        # Thực hiện check-out trực tiếp cho từng tài liệu và đồng bộ trạng thái
-        for index, item in enumerate(parsed_structure):
-            if item.get('checkout') is False and not (force and item.get('newer')):
-                continue
-            eng_code = item.get('engineering_code')
-            eng_rev = item.get('engineering_revision', 0)
-            doc_name = item.get('name')
-
-            if fallback_documents:
-                docs = fallback_documents[index]
-            else:
-                docs = self.search([
-                    ('is_plm', '=', True),
-                    ('engineering_code', '=', eng_code),
-                    ('engineering_revision', '=', eng_rev)
-                ])
-            if not docs and doc_name:
-                docs = self.search([
-                    ('is_plm', '=', True),
-                    ('name', '=', doc_name),
-                    ('engineering_revision', '=', eng_rev),
-                ])
-            if not docs:
-                item['checkout'] = False
-                item['err_msg'] = _("CAD document %(name)s, revision %(revision)s, could not be found.",
-                                    name=doc_name or eng_code, revision=eng_rev)
-
-            for doc in docs:
-                if doc.engineering_state not in ['draft', False]:
-                    item['checkout'] = False
-                    item['err_msg'] = _(
-                        "Unable to check out %(document)s, revision %(revision)s (%(state)s).",
-                        document=doc.name or doc.engineering_code,
-                        revision=doc.engineering_revision,
-                        state=doc.engineering_state,
-                    )
-                    _logger.info(
-                        "CAD checkout blocked: code=%r requested_revision=%r matched_id=%s matched_revision=%s state=%s",
-                        eng_code, item.get('engineering_revision'), doc.id,
-                        doc.engineering_revision, doc.engineering_state,
-                    )
-                    continue
-
-                isCheckoutByMe, _checkoutUser = doc.checkoutByMeWithUser()
-                if not isCheckoutByMe:
-                    checkout_id, msg = doc.checkout(hostname, pws_path, showError=False)
-                    if checkout_id:
-                        doc.setupCadOpen(hostname, pws_path, operation_type="check-out")
-                        item['checkout'] = True
-                        item['err_msg'] = ''
-                        _logger.info(f"[TDB PLM] CheckOutRecursive: Đã checkout thành công doc {doc.name} cho user {self.env.user.name}")
+        try:
+            with self.env.cr.savepoint():
+                root_item = next((item for item in payload if item.get("is_root")), payload[0])
+                hostname = hostname or root_item.get("HOST_NAME", "")
+                pws_path = pws_path or root_item.get("HOST_PWS", "")
+                requested_root = self._legacy_cad_checkout_document(root_item, hostname=hostname, pws_path=pws_path)
+                if not requested_root:
+                    self._raise_cad_checkout_resolution_error(root_item)
+                root = requested_root._cad_checkout_document_for_workspace(hostname, pws_path)
+                rows = root._plm_checkouts()
+                retry = rows.filtered(lambda row: row.checkout_root_id == root and row.userid == self.env.user)
+                tree = root._cad_checkout_tree()
+                documents = retry._checkout_scope().documentid.with_env(self.env) if retry else tree
+                allowed = documents | (tree - root)._readonly_checkout_references()
+                pairs = []
+                for item in payload:
+                    if item is root_item:
+                        doc = root
                     else:
-                        item['checkout'] = False
-                        item['err_msg'] = msg or 'Check-out failed'
-                        _logger.warning(f"[TDB PLM] CheckOutRecursive: Không thể checkout {doc.name}: {msg}")
-                else:
+                        doc = self._legacy_cad_checkout_document(item, scope=allowed)
+                    if not doc:
+                        self._raise_cad_checkout_resolution_error(item, root)
+                    pairs.append((item, doc))
+                if len(payload) == 1 and root.is_solidworks_assembly:
+                    for doc in self.search([("id", "in", (allowed - root).ids), ("is_plm", "=", True)]):
+                        item = {"is_root": False}
+                        payload.append(item)
+                        pairs.append((item, doc))
+                editable = root._checkout_documents(documents, hostname, pws_path).documentid.with_env(self.env)
+                for doc in editable:
                     doc.setupCadOpen(hostname, pws_path, operation_type="check-out")
-                    item['checkout'] = True
-                    item['err_msg'] = ''
+        except (UserError, AccessError) as exc:
+            for item in payload:
+                item.update(checkout=False, err_msg=str(exc))
+        else:
+            for item, doc in pairs:
+                item.update(checkout=doc in editable, err_msg="")
+                self._set_checkout_payload_revision(item, doc)
+            _logger.info("CAD recursive checkout: requested_root_id=%s resolved_root_id=%s checked_out_ids=%s",
+                         requested_root.id, root.id, editable.ids)
+        return json.dumps(payload)
 
-        return json.dumps(parsed_structure)
+    @api.model
+    def _raise_cad_checkout_resolution_error(self, item, root=None):
+        code = str(item.get("engineering_code") or "")[:128]
+        revision = str(item.get("engineering_revision", ""))[:24]
+        _logger.info("CAD recursive checkout unresolved: root_id=%s document_id=%r code=%r revision=%r",
+                     root.id if root else None, str(item.get("id") or item.get("_id") or item.get("documentID"))[:24],
+                     code, revision)
+        raise UserError(_("Không xác định được tài liệu CAD '%(code)s', revision '%(revision)s' cho lượt Check-out này.",
+                          code=code or _("không rõ mã kỹ thuật"), revision=revision or _("không rõ")))
 
     def saveStructure(self, arguments):
         """Chặn lưu cấu trúc lắp ráp CAD khi token hết hạn."""
@@ -1764,25 +1895,57 @@ class IrAttachment(models.Model):
         """Lưu tài liệu CAD và giữ nguyên các chi tiết tham chiếu đã đóng băng."""
         self._check_cad_access_token()
         component_props, document_props, thread_code = clientArg[0]
+        hostname, pws_path = clientArg[1:3]
         document = self.getDocumentBrws(document_props).filtered('is_plm')
+        thread_rows = self.env['plm.dbthread'].search([
+            ('threadCode', '=', thread_code), ('create_uid', '=', self.env.uid), ('done', '=', False),
+        ]) if thread_code else self.env['plm.dbthread']
+        thread_documents = set(thread_rows.mapped('documement_name_version'))
+        if document and document.is_solidworks_assembly and document.engineering_state == 'undermodify':
+            target = self._cad_checkin_preflight_document(dict(document_props, HOST_NAME=hostname, HOST_PWS=pws_path))
+            if target != document and thread_documents.intersection(document._cad_save_thread_keys()):
+                component_code = component_props.get('engineering_code')
+                components = target.linkedcomponents.filtered(lambda part: (
+                    part.engineering_code == component_code
+                    and part.engineering_revision == target.engineering_revision
+                ))
+                if len(components) != 1:
+                    raise UserError(_("Không xác định được linh kiện của bản thảo '%s' để lưu Assembly.") % target.name)
+                target._lock_checkout_documents()
+                target._require_own_checkout()
+                normalized_component = dict(component_props, engineering_revision=components.engineering_revision)
+                normalized_document = dict(document_props, engineering_code=target.engineering_code,
+                                           engineering_revision=target.engineering_revision, name=target.name)
+                action, product_id, document_id = super().saveSingleLevel([
+                    (normalized_component, normalized_document, thread_code), *clientArg[1:],
+                ])
+                # The legacy CAD client registered the old revision in this save transaction.
+                # Keep its key for completion and consider it for the upload decision.
+                if action == 'jump' and document_id == target.id:
+                    candidate_rows = self.env['plm.dbthread'].search([
+                        ('documement_name_version', 'in', list(
+                            document._cad_save_thread_keys() | target._cad_save_thread_keys()
+                        )),
+                        ('done', '=', False),
+                    ])
+                    if candidate_rows and int(thread_code) == max(int(row.threadCode) for row in candidate_rows):
+                        action = 'upload'
+                return action, product_id, document_id
         if document and document.engineering_state in ('confirmed', 'released', 'obsoleted', 'undermodify'):
             _, component = self.env['product.product']._resolve_cad_part_revision(component_props)
             if component and component in document.linkedcomponents and self._is_cad_save_reference(
-                document, thread_code, clientArg[1], clientArg[2],
+                document, thread_documents, hostname, pws_path,
             ):
                 return 'jump', component.id, document.id
         return super().saveSingleLevel(clientArg)
 
+    def _cad_save_thread_keys(self):
+        self.ensure_one()
+        return {f'{value}_{self.engineering_revision}' for value in (self.engineering_code, self.name) if value}
+
     @api.model
-    def _is_cad_save_reference(self, document, thread_code, hostname, pws_path):
-        if not thread_code or not hostname or not pws_path:
-            return False
-        thread_documents = set(self.env['plm.dbthread'].search([
-            ('threadCode', '=', thread_code),
-            ('create_uid', '=', self.env.uid),
-            ('done', '=', False),
-        ]).mapped('documement_name_version'))
-        if f'{document.engineering_code}_{document.engineering_revision}' not in thread_documents:
+    def _is_cad_save_reference(self, document, thread_documents, hostname, pws_path):
+        if not hostname or not pws_path or not thread_documents.intersection(document._cad_save_thread_keys()):
             return False
         parents = self.env['plm.checkout'].search([
             ('userid', '=', self.env.uid),
@@ -1791,64 +1954,74 @@ class IrAttachment(models.Model):
             ('documentid.is_plm', '=', True),
             ('documentid.engineering_state', '=', 'draft'),
         ]).documentid
-        return any(
-            f'{parent.engineering_code}_{parent.engineering_revision}' in thread_documents
-            and document in parent.getDocBomFlatSql()
-            for parent in parents
-        )
+        for parent in parents.filtered('is_solidworks_assembly'):
+            if parent == document or parent.key_holder_id != self.env.user:
+                continue
+            if thread_documents.intersection(parent._cad_save_thread_keys()):
+                return True
+            previous = self.search([
+                ('is_plm', '=', True), ('engineering_code', '=', parent.engineering_code),
+                ('company_id', '=', parent.company_id.id), ('engineering_state', '=', 'undermodify'),
+                ('engineering_revision', '<', parent.engineering_revision),
+            ])
+            if any(thread_documents.intersection(old._cad_save_thread_keys())
+                   and self._cad_checkin_preflight_document({
+                       'id': old.id, 'HOST_NAME': hostname, 'HOST_PWS': pws_path,
+                   }) == parent
+                   for old in previous):
+                return True
+        return False
 
     @api.model
     def CheckIn2(self, request, default=None, force=False):
-        """Chặn CheckIn2 khi tài liệu đã Ban hành hoặc không giữ Key hoặc token hết hạn."""
         self._check_cad_access_token()
-        if request and isinstance(request, (list, tuple)) and len(request) > 0:
-            doc = self._resolve_cad_doc(request[0])
-            if doc:
-                if doc.engineering_state in ['confirmed', 'released', 'obsoleted']:
-                    state_desc = "Đã ban hành" if doc.engineering_state == 'released' else ("Đang chờ duyệt" if doc.engineering_state == 'confirmed' else "Lỗi thời")
-                    raise UserError(_(
-                        "Tài liệu '%s' đang ở trạng thái %s (%s). "
-                        "Không được phép Check-in hoặc cập nhật bản vẽ!"
-                    ) % (doc.name or doc.engineering_code, state_desc, doc.engineering_state))
-                doc._check_key_holder_permission()
-        return super().CheckIn2(request, default=default, force=force)
+        if not request:
+            return []
+        if self.CheckInRecursive2(request[0], default=default, force=force, recursive=False):
+            return [request[0]]
+        return []
+
+    def _preCheckInRecursive_all(self, root_id):
+        rows = root_id._plm_checkouts().filtered(lambda row: row.checkout_root_id == root_id)
+        if not rows:
+            return super()._preCheckInRecursive_all(root_id)
+        result = {"to_check_2d": [], "to_check_3d": [], "info": [], "root_ent": False}
+        delta = self.getPlmDTDelta()
+        for doc in rows._checkout_scope().documentid.with_env(self.env):
+            doc.check_access("read")
+            data, status = self.fill_up_check_in_status(doc, delta, doc == root_id)
+            bucket = "info"
+            if status == "to_check":
+                bucket = "to_check_3d" if doc.is3D() else "to_check_2d"
+            result[bucket].append(data)
+        return result
 
     @api.model
     def CheckInRecursive2(self, involved_docs_dict, **kargs):
-        """Chặn CheckInRecursive2 khi tài liệu đã Ban hành hoặc không giữ Key hoặc token hết hạn."""
         self._check_cad_access_token()
-        dict_data = json.loads(involved_docs_dict) if isinstance(involved_docs_dict, str) else (involved_docs_dict or {})
-        for doc_vals in dict_data.get("to_check_in", []):
-            checked = doc_vals.get("checked", False)
-            if checked or kargs.get("force", False):
-                doc_id = self.getDocId(doc_vals) or self._resolve_cad_doc(doc_vals)
-                if doc_id:
-                    if doc_id.engineering_state in ['confirmed', 'released', 'obsoleted']:
-                        state_desc = "Đã ban hành" if doc_id.engineering_state == 'released' else ("Đang chờ duyệt" if doc_id.engineering_state == 'confirmed' else "Lỗi thời")
-                        raise UserError(_(
-                            "Tài liệu '%s' đang ở trạng thái %s (%s). "
-                            "Không được phép Check-in hoặc cập nhật bản vẽ!"
-                        ) % (doc_id.name or doc_id.engineering_code, state_desc, doc_id.engineering_state))
-                    doc_id._check_key_holder_permission()
-                    try:
-                        doc_id._create_document_history_snapshot(
-                            description=_("Check-in từ SolidWorks CAD (v2)"),
-                            user_id=self.env.user
-                        )
-                    except Exception as e:
-                        _logger.warning(f"[TDB PLM] Lỗi khi tạo snapshot CheckInRecursive2: {e}")
-
-        return super().CheckInRecursive2(involved_docs_dict, **kargs)
+        data = json.loads(involved_docs_dict) if isinstance(involved_docs_dict, str) else involved_docs_dict or {}
+        listed, selected = self.browse(), self.browse()
+        for values in data.get("to_check_in", []):
+            doc = self._exact_cad_checkout_document(values)
+            if not doc:
+                raise UserError(_("The requested CAD document or revision could not be identified."))
+            listed |= doc
+            if values.get("checked") or kargs.get("force"):
+                selected |= doc
+        if not selected:
+            return True
+        listed._finish_plm_checkout(selected)
+        return True
 
     @api.model_create_multi
     def create(self, vals_list):
-        """Tự động thiết lập người tạo đầu tiên làm Người giữ Key (chỉ cho tài liệu PLM)."""
+        """Set the PLM access node for new documents."""
         if self.env.context.get('odooPLM'):
             self._check_cad_access_token()
         for vals in vals_list:
-            is_plm_doc = vals.get('is_plm') or self.env.context.get('odooPLM') or self.env.context.get('default_is_plm')
-            if is_plm_doc and not vals.get('key_holder_id'):
-                vals['key_holder_id'] = self.env.user.id
+            if not self.env.su and (vals.get("is_plm") or self.env.context.get("default_is_plm")):
+                vals.pop("key_holder_id", None)
+                vals.pop("key_transfer_root_id", None)
             if (
                 vals.get('is_plm', self.env.context.get('default_is_plm'))
                 and not vals.get('res_model', self.env.context.get('default_res_model'))
@@ -1865,8 +2038,8 @@ class IrAttachment(models.Model):
         4. Đóng băng tài liệu khi đã Ban hành (released/obsoleted): không cho sửa tên, mã, hoặc tệp.
         """
         # Chặn sửa tên tài liệu, mã kỹ thuật hoặc tệp CAD khi tài liệu đã ban hành (released) hoặc obsoleted
-        if 'key_holder_id' in vals and not self.env.su and any(self.mapped('is_plm')):
-            raise UserError(_("Use Lock or Transfer Key to change the key holder."))
+        if {'key_holder_id', 'key_transfer_root_id'}.intersection(vals) and not self.env.su and any(self.mapped('is_plm')):
+            raise UserError(_("Use Check-out or Transfer Key to change the key holder."))
 
         restricted_fields = {'name', 'engineering_code', 'raw', 'datas', 'db_datas', 'store_fname'}
         attempted_restricted = restricted_fields.intersection(vals.keys())
@@ -1884,6 +2057,10 @@ class IrAttachment(models.Model):
                     ) % (doc.name or doc.engineering_code, doc.engineering_state))
 
         has_file_change = bool({'raw', 'datas', 'db_datas', 'store_fname'} & vals.keys())
+        if has_file_change and not (self.env.su and self.env.context.get("skip_key_holder_check")):
+            documents = self.filtered("is_plm")
+            documents._lock_checkout_documents()
+            documents._require_own_checkout()
         protected_metadata = {
             'name', 'description', 'engineering_code', 'engineering_revision', 'engineering_state',
         }
@@ -1898,7 +2075,7 @@ class IrAttachment(models.Model):
                 if has_file_change and not doc.key_holder_id:
                     raise UserError(_(
                         "Tài liệu '%s' hiện chưa có ai giữ Key. "
-                        "Vui lòng bấm nút 'Lock' để nhận quyền giữ Key trước khi cập nhật tệp/Check-in!"
+                        "Vui lòng Check-out để nhận Key trước khi cập nhật tệp/Check-in!"
                     ) % (doc.name or doc.engineering_code))
                 changed_metadata = any(
                     (doc[field] or False) != (vals[field] or False)
@@ -2012,9 +2189,65 @@ class IrAttachment(models.Model):
                 break
         return name or self.engineering_code or self.name or _("Linh kiện PLM")
 
+    def _cad_document_opened_for_editing(self, document_attrs, component_attrs):
+        code = document_attrs.get("engineering_code") or component_attrs.get("engineering_code")
+        if not code:
+            return self.browse()
+        domain = [
+            ("userid", "=", self.env.uid),
+            ("operation_type", "=", "open"),
+            ("engineering_code", "=", code),
+            ("hostname", "!=", False),
+            ("pws_path", "!=", False),
+        ]
+        for field, key in (("hostname", "HOST_NAME"), ("pws_path", "HOST_PWS")):
+            value = document_attrs.get(key) or component_attrs.get(key)
+            if value:
+                domain.append((field, "=", value))
+        cad_open = self.env["plm.cad.open"].sudo()
+        if len(cad_open._read_group(domain, ["hostname", "pws_path"], limit=2)) != 1:
+            return self.browse()
+        opened = cad_open.search(domain, order="create_date desc, id desc", limit=1)
+        document = self.search([("id", "=", opened.document_id.id), ("is_plm", "=", True)])
+        if document and document.is_solidworks_assembly and document.engineering_state == "draft":
+            return document
+        return self.browse()
+
     def _GetproductDocumentID(self, clientArgs):
-        product, document = super()._GetproductDocumentID(clientArgs)
         component_attrs, document_attrs = clientArgs
+        explicit_id = (document_attrs.get("id") or document_attrs.get("ent_id")
+                       or document_attrs.get("_id") or document_attrs.get("documentID"))
+        document_revision = document_attrs.get("engineering_revision")
+        exact_doc = self._exact_cad_checkout_document(document_attrs)
+        if explicit_id and not exact_doc:
+            return False, False
+        if exact_doc:
+            hostname = document_attrs.get("HOST_NAME") or component_attrs.get("HOST_NAME", "")
+            pws_path = document_attrs.get("HOST_PWS") or component_attrs.get("HOST_PWS", "")
+            exact_doc = exact_doc._cad_checkout_document_for_workspace(hostname, pws_path)
+        if not explicit_id and (document_revision is None or document_revision is False or document_revision == ""):
+            exact_doc = self._cad_document_opened_for_editing(document_attrs, component_attrs) or exact_doc
+
+        product, document = super()._GetproductDocumentID(clientArgs)
+        legacy_document = document
+        if exact_doc:
+            document = exact_doc
+            code = component_attrs.get("engineering_code")
+            if code:
+                domain = [("id", "in", document.linkedcomponents.ids), ("engineering_code", "=", code)]
+                configuration = component_attrs.get("configuration_name")
+                if configuration:
+                    domain.append(("configuration_name", "=", configuration))
+                linked = self.env["product.product"].search(domain, limit=2)
+                if len(linked) == 1:
+                    product = linked
+                elif legacy_document != document and (not product or product not in document.linkedcomponents):
+                    product = False
+        _logger.info("CAD editing lookup: requested_document_id=%r requested_document_revision=%r "
+                     "requested_product_revision=%r resolved_document_id=%s resolved_revision=%s resolved_product_id=%s",
+                     explicit_id, document_revision, component_attrs.get("engineering_revision"),
+                     document.id if document else False, document.engineering_revision if document else False,
+                     product.id if product else False)
         document_code = document_attrs.get("engineering_code")
         if not document and document_code and not document_code.lower().endswith((".sldprt", ".sldasm")):
             matches = self.search([
@@ -2127,23 +2360,35 @@ class IrAttachment(models.Model):
 
         return product
 
+    def _latest_assembly_child_revision(self, child, link_kind):
+        self.ensure_one()
+        if (self.engineering_state != "draft" or not self.is_solidworks_assembly
+                or link_kind not in ("HiTree", "RfTree") or not child.engineering_code
+                or child.document_type != "3d" or child.engineering_branch_parent_id):
+            return child
+        return self.env["ir.attachment"].search([
+            ("is_plm", "=", True),
+            ("engineering_code", "=", child.engineering_code),
+            ("company_id", "=", child.company_id.id),
+            ("document_type", "=", child.document_type),
+            ("engineering_branch_parent_id", "=", False),
+            ("engineering_state", "in", ("draft", "confirmed", "released")),
+            ("engineering_revision", ">", child.engineering_revision),
+            ("id", "!=", self.id),
+        ], order="engineering_revision desc, id desc", limit=1) or child
+
     def _refresh_child_revisions_for_bom(self):
         """Use the latest revision of each child code in a draft assembly."""
         self.ensure_one()
         if self.engineering_state != "draft":
             return 0
-        Document = self.env["ir.attachment"].sudo()
         updated = 0
         for relation in self.child_relation_ids:
             child = relation.child_id
             if relation.link_kind == "LyTree" or not child or not child.engineering_code:
                 continue
-            latest = Document.search([
-                ("is_plm", "=", True),
-                ("engineering_code", "=", child.engineering_code),
-                ("engineering_branch_parent_id", "=", False),
-            ], order="engineering_revision desc, id desc", limit=1)
-            if not latest or latest.engineering_revision <= child.engineering_revision:
+            latest = self._latest_assembly_child_revision(child, relation.link_kind)
+            if latest == child:
                 continue
             if self.child_relation_ids.filtered(
                 lambda other: other.id != relation.id and other.child_id == latest
@@ -2397,9 +2642,7 @@ class IrAttachment(models.Model):
     # 9. KẾ THỪA QUAN HỆ THAM CHIẾU PART CON KHI NÂNG REVISION CHO ASSEMBLY
     # =========================================================================
     def _inherit_child_relations_from_revision(self, old_doc):
-        """Kế thừa toàn bộ quan hệ tham chiếu con (HiTree, RfTree, LyTree) từ bản Revision cũ
-        sang bản Revision mới (self) mà KHÔNG làm tăng Revision của các Part con.
-        """
+        """Copy links to the new revision and resolve existing newer 3D children."""
         self.ensure_one()
         if not old_doc or not old_doc.exists() or old_doc.id == self.id:
             return 0
@@ -2413,23 +2656,34 @@ class IrAttachment(models.Model):
             return 0
 
         existing_rels = Rel.search([("parent_id", "=", self.id)])
-        existing_keys = {
-            (r.child_id.id, r.link_kind)
+        existing_links = {
+            (r.child_id.id, r.link_kind): r
             for r in existing_rels
             if r.child_id
         }
+        scheduled_keys = set(existing_links)
 
         vals_list = []
         for rel in old_rels:
-            if not rel.child_id or rel.child_id.id == self.id:
+            child = self._latest_assembly_child_revision(rel.child_id.with_env(self.env), rel.link_kind)
+            if not child or child.id == self.id:
                 continue
-            key = (rel.child_id.id, rel.link_kind)
-            if key in existing_keys:
+            key = (child.id, rel.link_kind)
+            copied_link = existing_links.get((rel.child_id.id, rel.link_kind))
+            if copied_link and child != rel.child_id:
+                copied_link = copied_link.with_context(skip_relation_audit=True)
+                if key in scheduled_keys:
+                    copied_link.unlink()
+                else:
+                    copied_link.write({"child_id": child.id})
+                    scheduled_keys.add(key)
                 continue
-            existing_keys.add(key)
+            if key in scheduled_keys:
+                continue
+            scheduled_keys.add(key)
             vals_list.append({
                 "parent_id": self.id,
-                "child_id": rel.child_id.id,
+                "child_id": child.id,
                 "configuration": rel.configuration,
                 "link_kind": rel.link_kind,
             })
@@ -2441,7 +2695,7 @@ class IrAttachment(models.Model):
                 body=Markup(
                     '<p style="margin-bottom: 2px;">'
                     'Đã kế thừa <strong>%(count)s</strong> liên kết tài liệu tham chiếu từ Revision <strong>%(old_rev)s</strong> '
-                    '(các chi tiết con giữ nguyên Revision hiện tại).'
+                    '(dùng Revision chi tiết con mới hơn nếu có).'
                     '</p>'
                 ) % {
                     "count": len(vals_list),
@@ -2477,7 +2731,7 @@ class IrAttachment(models.Model):
         if new_id:
             new_doc = self.browse(new_id)
             if new_doc.exists():
-                if new_doc.key_holder_id:
+                if new_doc.key_holder_id and not new_doc._plm_checkouts():
                     new_doc.sudo().with_context(
                         skip_released_freeze=True,
                         skip_key_holder_check=True,
@@ -2491,9 +2745,11 @@ class IrAttachment(models.Model):
         """Kế thừa _new_version (dùng bởi new_version / quy trình ECO của tdb_custom_plm):
         Đảm bảo kế thừa quan hệ tham chiếu con và làm sạch key_holder_id trên Revision mới.
         """
-        obj_new = super()._new_version(extra_values=extra_values)
+        self.ensure_one()
+        revision_copy = self.with_context(_plm_revision_relation_copy=(_COPY_REVISION_RELATIONS, self.id))
+        obj_new = super(IrAttachment, revision_copy)._new_version(extra_values=extra_values).with_env(self.env)
         if obj_new and obj_new.exists():
-            if obj_new.key_holder_id:
+            if obj_new.key_holder_id and not obj_new._plm_checkouts():
                 obj_new.sudo().with_context(
                     skip_released_freeze=True,
                     skip_key_holder_check=True,
@@ -2502,3 +2758,9 @@ class IrAttachment(models.Model):
             if self.id != obj_new.id:
                 obj_new._inherit_child_relations_from_revision(self)
         return obj_new
+
+    def _mark_workflow_release_now(self):
+        previous = self.filtered(lambda doc: doc.is_plm and doc.engineering_state == "undermodify")
+        if previous:
+            previous.engineering_writable = False
+        return super(IrAttachment, self - previous)._mark_workflow_release_now()

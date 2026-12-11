@@ -1,6 +1,9 @@
+from http.cookies import SimpleCookie
 from unittest.mock import patch
 
 from odoo import Command
+from odoo.addons.tdb_plm_custom.controllers.plm_upload_controller import MAX_AGE_180_DAYS
+from odoo.http.session import get_session_max_inactivity
 from odoo.tests import HttpCase, tagged
 
 
@@ -57,6 +60,7 @@ class TestPlmHttpRegressions(HttpCase):
             response = self.url_open(f"/plm/history/download/{snapshot.id}")
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.content, content)
+        document.action_web_checkout()
         snapshots[1].action_restore_version()
         self.assertEqual(bytes(document.raw), b"BBB")
         self.assertEqual(snapshots[0].get_raw_data(), b"AAA")
@@ -70,20 +74,38 @@ class TestPlmHttpRegressions(HttpCase):
         url = "/plm_document_upload/login"
         db = self.env.cr.dbname
         attempts = (
-            (400, {"data": {"db": db, "login": self.owner.login}}),
-            (400, {"data": {"db": db, "login": self.owner.login, "password": ""}}),
-            (400, {"data": '{"login":', "headers": {"Content-Type": "application/json"}}),
-            (400, {"data": {"db": "unavailable", "login": self.owner.login, "password": self.owner.login}}),
-            (401, {"data": {"db": db, "login": "unknown_plm_user", "password": "bad_password"}}),
-            (401, {"data": {"db": db, "login": self.owner.login, "password": "bad_password"}}),
+            ("G03", 401, {"data": {"db": db, "login": self.owner.login, "password": "bad_password"}}),
+            ("unknown_user", 401, {"data": {"db": db, "login": "unknown_plm_user", "password": "bad_password"}}),
+            ("missing_password", 400, {"data": {"db": db, "login": self.owner.login}}),
+            ("empty_password", 400, {"data": {"db": db, "login": self.owner.login, "password": ""}}),
+            ("malformed_json", 400, {"data": '{"login":', "headers": {"Content-Type": "application/json"}}),
+            ("malformed_json_with_db", 400, {"params": {"db": db}, "data": '{"login":',
+                                             "headers": {"Content-Type": "application/json", "Connection": "close"}}),
+            ("unavailable_db", 400, {"data": {"db": "unavailable", "login": self.owner.login,
+                                              "password": "bad_password"}}),
         )
-        for expected_status, arguments in attempts:
-            with self.subTest(expected_status=expected_status):
-                response = self.url_open(url, **arguments)
-                self.assertEqual(response.status_code, expected_status)
-                self.assertNotIn("session_id=", response.headers.get("Set-Cookie", ""))
-                self.assertNotIn("Traceback", response.text)
-                self.assertNotIn("bad_password", response.text)
+        for case, expected_status, arguments in attempts:
+            with self.subTest(case=case):
+                self._assert_cad_login_failure(url, case, expected_status, **arguments)
+
+    @staticmethod
+    def _session_cookie_headers(response):
+        return [header for header in response.raw.headers.getlist("Set-Cookie")
+                if header.lstrip().startswith("session_id=")]
+
+    def _assert_cad_login_failure(self, url, case, expected_status, **arguments):
+        self.opener.cookies.clear()
+        tokens = self.env["plm.desktop.token"].sudo()
+        token_count = tokens.search_count([])
+        response = self.url_open(url, **arguments)
+        self.assertEqual(response.status_code, expected_status)
+        self.assertEqual(len(self._session_cookie_headers(response)), 0)
+        self.assertNotRegex(response.text, r"(?i)Traceback|TypeError:|RuntimeError:|odoo\.exceptions\.")
+        self.assertFalse(any(marker in response.text for marker in (
+            "bad_password", "unknown_plm_user", self.owner.login, "token storage failure",
+        )), "The login error exposed credential or internal details")
+        self.assertEqual(tokens.search_count([]), token_count)
+        self._logger.info("T-056 %s: HTTP %d, session_id headers=0, new tokens=0", case, response.status_code)
 
     def test_cad_session_depends_on_token_registration(self):
         url = "/plm_document_upload/login"
@@ -94,21 +116,39 @@ class TestPlmHttpRegressions(HttpCase):
         }
         token_model = self.env["plm.desktop.token"].sudo()
         with patch.object(type(token_model), "register_session_token", return_value=False):
-            response = self.url_open(url, data=credentials)
-        self.assertEqual(response.status_code, 403)
-        self.assertNotIn("session_id=", response.headers.get("Set-Cookie", ""))
+            self._assert_cad_login_failure(url, "token_denied", 403, data=credentials)
 
         with patch.object(type(token_model), "register_session_token", side_effect=RuntimeError("token storage failure")):
-            response = self.url_open(url, data=credentials)
-        self.assertEqual(response.status_code, 503)
-        self.assertNotIn("session_id=", response.headers.get("Set-Cookie", ""))
-        self.assertNotIn("token storage failure", response.text)
+            self._assert_cad_login_failure(url, "token_failure", 503, data=credentials)
 
+        self.opener.cookies.clear()
         response = self.url_open(url, data=credentials)
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.headers.get("X-CSRF-TOKEN"))
-        session_id = response.cookies.get("session_id")
-        self.assertTrue(session_id)
+        session_headers = self._session_cookie_headers(response)
+        self.assertEqual(len(session_headers), 1)
+        session_cookie = SimpleCookie(session_headers[0])["session_id"]
+        self.assertEqual(session_cookie["max-age"], str(MAX_AGE_180_DAYS))
         self.env.invalidate_all()
         token = token_model.search([("user_id", "=", self.owner.id)])
-        self.assertEqual(token.session_id, session_id)
+        self.assertEqual(len(token), 1)
+        self.assertTrue(token.session_id == session_cookie.value, "The CAD cookie must match the stored session")
+        download = self.url_open("/plm/download", params={"attachment_id": self.document.id})
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(download.content, b"AAA")
+        self._logger.info("T-056 CAD: HTTP 200, CSRF present, session_id headers=1, Max-Age=%s, "
+                          "token matches, authenticated CAD download passes", session_cookie["max-age"])
+
+    def test_web_login_keeps_the_configured_cookie_timeout(self):
+        response = self.url_open("/web/session/authenticate", json={
+            "jsonrpc": "2.0", "method": "call", "id": 1,
+            "params": {"db": self.env.cr.dbname, "login": self.owner.login, "password": self.owner.login},
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json().get("result", {}).get("uid"), self.owner.id)
+        cookies = self._session_cookie_headers(response)
+        self.assertTrue(cookies)
+        expected = str(get_session_max_inactivity(self.env))
+        self.assertTrue(all(SimpleCookie(header)["session_id"]["max-age"] == expected for header in cookies))
+        self.assertFalse(self.env["plm.desktop.token"].sudo().search_count([("user_id", "=", self.owner.id)]))
+        self._logger.info("T-056 Web: HTTP 200, configured Max-Age=%s, new CAD tokens=0", expected)

@@ -389,6 +389,10 @@ class PlmClient(models.TransientModel):
         """
         perform the check out operation from document attributes
         """
+        document_id = (document_attributes.get("id") or document_attributes.get("_id")
+                       or document_attributes.get("documentID"))
+        if document_id:
+            document_attributes = dict(document_attributes, id=document_id)
         for brwItem in self.getAttachmentFromProp(document_attributes):
             return brwItem.checkout(
                 hostName=hostName, hostPws=hostPws, showError=showError

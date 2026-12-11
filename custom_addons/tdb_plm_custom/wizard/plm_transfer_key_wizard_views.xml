@@ -9,10 +9,10 @@
                     <field name="is_admin" invisible="1"/>
                     <field name="is_holder" invisible="1"/>
                     <div class="alert alert-warning mb-3 py-2" role="alert" invisible="is_holder">
-                        Transfer Check-in rights (Key Holder) to another engineer, or Force Unlock to release the document.
+                        Release the current Key or transfer it to another engineer. This affects the whole Assembly Check-out.
                     </div>
                     <div class="alert alert-warning mb-3 py-2" role="alert" invisible="not is_holder">
-                        Transfer Check-in rights (Key Holder) to another engineer, or Unlock to free the document.
+                        If this document belongs to an Assembly Check-out, this action affects the whole session.
                     </div>
                     <group>
                         <group string="CAD Document Information">
@@ -36,12 +36,11 @@
                                    options="{'no_create': True, 'no_open': True}"
                                    invisible="(is_holder and transfer_type_holder != 'to_user') or (not is_holder and transfer_type_admin != 'to_user')"
                                    required="(is_holder and transfer_type_holder == 'to_user') or (not is_holder and transfer_type_admin == 'to_user')"/>
-                            <field name="release_all_checkouts" string="Release all Check-outs"/>
                         </group>
                     </group>
                     <group string="Reason">
                         <field name="reason" placeholder="Nhập lý do buộc mở khóa hoặc chuyển giao"
-                               required="is_admin and not is_holder" nolabel="1"/>
+                               required="(is_holder and transfer_type_holder == 'release') or (not is_holder and transfer_type_admin == 'release')" nolabel="1"/>
                     </group>
                 </sheet>
                 <footer>

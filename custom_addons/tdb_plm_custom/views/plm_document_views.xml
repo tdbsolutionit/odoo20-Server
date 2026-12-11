@@ -81,12 +81,13 @@
                        decoration-info="lock_state == 'frozen'"
                        string="Status"
                        optional="show"/>
-                <button name="action_open_transfer_key_wizard"
+                <field name="is_key_holder" column_invisible="1"/>
+                <button name="action_force_unlock"
                         type="object"
                         string="Force Unlock"
                         class="btn btn-sm btn-outline-danger"
                         groups="plm.group_plm_admin"
-                        invisible="not key_holder_id or engineering_state in ['released', 'obsoleted', 'undermodify']"/>
+                        invisible="not key_holder_id or is_key_holder or engineering_state != 'draft'"/>
             </xpath>
         </field>
     </record>
@@ -121,6 +122,7 @@
                 <field name="is_key_holder" invisible="1"/>
                 <field name="is_checkout" invisible="1"/>
                 <field name="is_checked_out_by_me" invisible="1"/>
+                <field name="is_solidworks_assembly" invisible="1"/>
                 <field name="is_parent_frozen" invisible="1"/>
                 <field name="parent_released_name" invisible="1"/>
                 <field name="has_drawing" invisible="1"/>
@@ -136,22 +138,14 @@
                         invisible="child_document_count == 0 or document_type != '3d'"
                         confirm="The system will automatically create/update Components and Bill of Materials (BOM) from this CAD assembly. Do you want to proceed?"/>
 
-                <!-- Nút Lock: Hiển thị khi chưa có ai giữ Key và đang ở trạng thái draft -->
-                <button name="action_lock_key"
+                <button name="action_unlock_key"
                         type="object"
-                        string="Lock"
-                        class="btn-primary"
-                        invisible="key_holder_id or engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify'] or is_parent_frozen == True"/>
-
-                <!-- Nút Unlock: Hiển thị cho người đang giữ Key khi đang ở draft -->
-                <button name="action_open_transfer_key_wizard"
-                        type="object"
-                        string="Unlock"
+                        string="Mở khóa"
                         class="btn-warning"
                         invisible="not is_key_holder or engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify'] or is_parent_frozen == True"/>
 
                 <!-- Nút Force Unlock: Chỉ Admin mới thấy khi tài liệu có người khác giữ Key khi đang draft -->
-                <button name="action_open_transfer_key_wizard"
+                <button name="action_force_unlock"
                         type="object"
                         string="Force Unlock"
                         class="btn-danger"
@@ -163,7 +157,7 @@
                         type="object"
                         string="Check-out"
                         class="btn-secondary"
-                        invisible="is_checked_out_by_me == True or engineering_state in ['confirmed', 'released', 'obsoleted', 'undermodify'] or is_parent_frozen == True"/>
+                        invisible="(key_holder_id and not is_key_holder) or is_checked_out_by_me or engineering_state != 'draft' or is_parent_frozen"/>
 
                 <!-- Nút Check-in: Chỉ hiển thị cho người đang giữ Key VÀ đã Check-out khi đang ở Draft -->
                 <button name="action_web_checkin"
@@ -248,10 +242,10 @@
                      invisible="key_holder_id or engineering_state in ['released', 'obsoleted', 'undermodify']">
                     <div>
                         <span>Document Status: </span><span class="fw-bold">No Key Holder</span>
-                        <span class="text-muted ms-2">(Click 'Lock' on the toolbar to acquire Key)</span>
+                        <span class="text-muted ms-2">(Check-out to acquire Key)</span>
                     </div>
                     <div>
-                        <span class="badge bg-warning text-dark">Waiting to Lock</span>
+                        <span class="badge bg-warning text-dark">Available for Check-out</span>
                     </div>
                 </div>
             </xpath>
@@ -580,7 +574,8 @@
 
                     <div class="pt-3 pb-2 mb-4">
                         <separator string="Child Parts (References / Assemblies)"/>
-                        <field name="child_relation_ids" context="{'default_link_kind': 'HiTree'}">
+                        <field name="child_relation_ids" context="{'default_link_kind': 'HiTree'}"
+                               readonly="is_solidworks_assembly and (engineering_state != 'draft' or not is_key_holder or not is_checked_out_by_me or is_parent_frozen)">
                             <list string="Child Parts List" editable="bottom">
                                 <field name="child_preview" widget="image" options="{'size': [36, 36]}" class="oe_avatar" string="Preview" width="55" readonly="1"/>
                                 <field name="child_id"
@@ -722,11 +717,12 @@
         <field name="arch" type="xml">
             <xpath expr="//sheet" position="before">
                 <header>
+                    <field name="can_force_unlock" invisible="1"/>
                     <button name="action_force_unlock"
                             type="object"
                             string="Force Unlock"
                             class="btn-danger"
-                            groups="plm.group_plm_admin"/>
+                            groups="plm.group_plm_admin" invisible="not can_force_unlock"/>
                 </header>
             </xpath>
         </field>
