@@ -583,6 +583,9 @@
                                        domain="[('is_plm', '=', True), ('id', '!=', parent.id), ('document_type', '!=', '2d')]"
                                        context="{'form_view_ref': 'plm.view_attachment_form_plm_hinerit', 'odooPLM': True}"
                                        required="1"/>
+                                <button name="action_open_child_document" type="object" icon="arrow_forward"
+                                        class="btn-light btn-sm d-inline-flex align-items-center py-0 bg-light text-dark text-decoration-none"
+                                        title="Liên kết nội bộ" invisible="not child_id"/>
                                 <field name="child_engineering_code" string="Engineering Code" width="130" optional="show" readonly="1"/>
                                 <field name="child_revision" string="Revision" width="80" readonly="1"/>
                                 <field name="child_state"
@@ -621,6 +624,9 @@
                                        string="Parent Document"
                                        context="{'form_view_ref': 'plm.view_attachment_form_plm_hinerit', 'odooPLM': True}"
                                        readonly="1"/>
+                                <button name="action_open_parent_document" type="object" icon="arrow_forward"
+                                        class="btn-light btn-sm d-inline-flex align-items-center py-0 bg-light text-dark text-decoration-none"
+                                        title="Liên kết nội bộ" invisible="not parent_id"/>
                                 <field name="parent_engineering_code" string="Engineering Code" width="130" optional="show" readonly="1"/>
                                 <field name="parent_revision" string="Revision" width="80" readonly="1"/>
                                 <field name="parent_state"

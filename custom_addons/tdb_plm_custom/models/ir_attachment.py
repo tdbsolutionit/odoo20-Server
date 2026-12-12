@@ -1699,24 +1699,11 @@ class IrAttachment(models.Model):
         if isinstance(payload, dict):
             payload = [payload]
         if not payload and pws_path:
-            path = pws_path.replace(chr(92), "/")
-            filename = os.path.basename(path)
-            code, extension = os.path.splitext(filename)
-            if extension.lower() in (".sldasm", ".sldprt", ".slddrw"):
-                matches = self.search([
-                    ("is_plm", "=", True), "|", ("name", "=", filename),
-                    ("engineering_code", "in", [code, code.split(" (", 1)[0].strip()]),
-                ])
-                if len(matches) > 1:
-                    candidates = self.browse()
-                    workspace = os.path.dirname(path).replace("/", chr(92)) if chr(92) in pws_path else os.path.dirname(path)
-                    for engineering_code in set(matches.mapped("engineering_code")):
-                        candidates |= self._cad_document_opened_in_workspace(engineering_code, hostname, workspace)
-                    matches &= candidates
-                if len(matches) == 1:
-                    item = {"is_root": True}
-                    self._set_checkout_payload_revision(item, matches)
-                    payload = [item]
+            filename = os.path.basename(pws_path.replace(chr(92), "/"))
+            matches = self.search([("is_plm", "=", True), ("name", "=", filename)], limit=2)
+            if len(matches) == 1:
+                payload = [{"id": matches.id, "name": matches.name, "engineering_code": matches.engineering_code,
+                            "engineering_revision": matches.engineering_revision}]
         if not isinstance(payload, list) or not payload or not all(isinstance(item, dict) for item in payload):
             return json.dumps([])
 
@@ -1743,11 +1730,6 @@ class IrAttachment(models.Model):
                     if not doc:
                         self._raise_cad_checkout_resolution_error(item, root)
                     pairs.append((item, doc))
-                if len(payload) == 1 and root.is_solidworks_assembly:
-                    for doc in self.search([("id", "in", (allowed - root).ids), ("is_plm", "=", True)]):
-                        item = {"is_root": False}
-                        payload.append(item)
-                        pairs.append((item, doc))
                 editable = root._checkout_documents(documents, hostname, pws_path).documentid.with_env(self.env)
                 for doc in editable:
                     doc.setupCadOpen(hostname, pws_path, operation_type="check-out")

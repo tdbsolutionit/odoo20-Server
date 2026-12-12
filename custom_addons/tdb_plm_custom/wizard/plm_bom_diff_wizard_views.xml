@@ -63,6 +63,7 @@
                                    decoration-warning="state == 'qty_changed'"
                                    decoration-info="state == 'unchanged'"/>
                             <field name="product_code" string="Mã linh kiện"/>
+                            <field name="engineering_revision"/>
                             <field name="product_name" string="Tên linh kiện"/>
                             <field name="old_qty" string="SL Cũ (Target)"/>
                             <field name="new_qty" string="SL Mới (Base)"/>
