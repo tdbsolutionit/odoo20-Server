@@ -33,4 +33,6 @@ action['context'] = {
               action="action_plm_engineering_folder"
               sequence="13"
               groups="-plm_project.group_plm_project_user,base.group_user"/>
+    <delete model="ir.ui.menu" id="menu_project_cad_documents"/>
+    <delete model="ir.actions.act_window" id="action_project_cad_documents"/>
 </odoo>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="category_cad_revisions" model="dms.category">
+        <field name="name">CAD Revisions</field>
+    </record>
+    <function model="dms.tag" name="_ensure_existing_cad_revision_tags"/>
+</odoo>

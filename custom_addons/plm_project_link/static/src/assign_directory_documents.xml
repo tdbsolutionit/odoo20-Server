@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="plm_project_link.AssignCadDocumentsButton">
+        <button t-if="this.state.directoryId" type="button" class="btn btn-secondary mx-1"
+                t-att-disabled="this.state.opening" t-on-click="this.openCadAssignment">
+            Gán tài liệu CAD
+        </button>
+    </t>
+    <t t-inherit="dms.ListButtons" t-inherit-mode="extension">
+        <xpath expr="//input[@name='ufile']" position="before">
+            <AssignCadDocumentsButton t-if="this.showAssignCadDocumentsButton"/>
+        </xpath>
+    </t>
+    <t t-inherit="dms.KanbanButtons" t-inherit-mode="extension">
+        <xpath expr="//div[hasclass('o_cp_buttons')]" position="inside">
+            <AssignCadDocumentsButton t-if="this.showAssignCadDocumentsButton"/>
+        </xpath>
+    </t>
+    <t t-name="plm_project_link.AssignedCadDocument">
+        <button type="button" class="btn btn-link text-body text-start text-decoration-none text-break"
+                t-att-class="inList ? 'p-0 border-0' : ''"
+                t-on-click.stop="() => this.openAssignedCadDocument(doc)">
+            <i t-if="!inList" class="fa fa-file-code-o me-2 text-primary" aria-hidden="true"/>
+            <span t-esc="doc.name"/>
+            <span t-if="!inList" class="badge rounded-pill text-bg-light border ms-2" t-esc="doc.revision_tag"/>
+        </button>
+    </t>
+    <t t-inherit="dms.ListRenderer" t-inherit-mode="extension">
+        <xpath expr="//thead//th[@t-else][@t-on-keydown]" position="before">
+            <th t-elif="column.type === 'cad_metadata'" class="align-middle text-nowrap" tabindex="-1"
+                t-on-keydown="(ev) => this.onCellKeydown(ev)" t-esc="column.label"/>
+        </xpath>
+        <xpath expr="//tbody[hasclass('ui-sortable')]/t[@t-call]" position="before">
+            <tr t-foreach="this.assignedCadDocumentsSorted" t-as="doc" t-key="doc.id"
+                class="cursor-pointer" t-on-click="() => this.openAssignedCadDocument(doc)">
+                <td t-if="this.hasSelectors" class="o_list_record_selector text-center align-middle">
+                    <i class="fa fa-file-code-o text-primary" aria-hidden="true"/>
+                </td>
+                <td t-foreach="this.columns" t-as="column" t-key="column.id" class="align-middle">
+                    <t t-if="column.name === 'name'" t-call="plm_project_link.AssignedCadDocument" doc="doc" inList="true"/>
+                    <t t-elif="column.name === 'write_date'" t-esc="this.formatCadWriteDate(doc.write_date)"/>
+                    <t t-elif="column.name === 'mimetype'" t-esc="this.assignedCadFileType(doc)"/>
+                    <img t-elif="column.name === 'cad_preview'" class="object-fit-contain" width="60" height="60"
+                         loading="lazy" alt="" t-att-src="'/web/image/ir.attachment/' + doc.id + '/preview/60x60'"/>
+                    <t t-elif="column.name === 'cad_revision'" t-esc="doc.engineering_revision"/>
+                    <t t-elif="column.name === 'cad_state'" t-esc="doc.engineering_state_label"/>
+                    <t t-elif="column.name === 'cad_code'" t-esc="doc.engineering_code || ''"/>
+                    <t t-elif="column.name === 'cad_key_holder'" t-esc="doc.key_holder_id ? doc.key_holder_id[1] : ''"/>
+                    <span t-elif="column.name === 'tag_ids' and !this.showProjectCadColumns" class="badge rounded-pill text-bg-light border"
+                          t-esc="doc.revision_tag"/>
+                </td>
+                <td t-if="this.hasOpenFormViewColumn"/>
+                <td t-if="this.hasActionsColumn"/>
+            </tr>
+        </xpath>
+    </t>
+    <t t-inherit="web.ListRenderer.RecordRow" t-inherit-mode="extension">
+        <xpath expr="//t[@t-if=&quot;column.type === 'widget'&quot;]" position="after">
+            <td t-if="column.type === 'cad_metadata'" class="o_data_cell" tabindex="-1"
+                t-on-keydown="(ev) => this.onCellKeydown(ev, group, record)"/>
+        </xpath>
+    </t>
+    <t t-inherit="dms.KanbanRenderer" t-inherit-mode="extension">
+        <xpath expr="//div[hasclass('o_kanban_renderer')]/t[@t-foreach][1]" position="before">
+            <div t-foreach="this.cadFolder?.documents || []" t-as="doc" t-key="doc.id"
+                 class="o_kanban_record d-flex align-items-center">
+                <t t-call="plm_project_link.AssignedCadDocument" doc="doc" inList="false"/>
+            </div>
+        </xpath>
+    </t>
+</templates>

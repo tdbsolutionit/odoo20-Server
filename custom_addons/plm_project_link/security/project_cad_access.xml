@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="access_project_cad_document" model="ir.access">
+        <field name="name">PLM Project: read CAD through its DMS folder</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="group_id" ref="plm_project.group_plm_project_user"/>
+        <field name="operation">r</field>
+        <!-- During a dependency upgrade the field from this addon is not registered
+             yet. Evaluate the folder condition with the user's project membership. -->
+        <field name="domain">(
+            [('is_plm', '=', True), ('plm_dms_directory_id', 'access', 'read')]
+            if user.has_group('plm_project.group_plm_project_user') else [(0, '=', 1)]
+        )</field>
+    </record>
+    <record id="plm.plm_document_follows_its_node_read" model="ir.access">
+        <field name="domain">(
+            ['|', '|', ('is_plm', '=', False), ('res_access_read', '=', True),
+                       ('plm_dms_directory_id', 'access', 'read')]
+            if user.has_group('plm_project.group_plm_project_user')
+            else ['|', ('is_plm', '=', False), ('res_access_read', '=', True)]
+        )</field>
+    </record>
+    <record id="plm.plm_document_level_read" model="ir.access">
+        <field name="domain">(
+            [] if user.has_group('plm.group_plm_view_user')
+            else ['|', ('is_plm', '=', False), ('plm_dms_directory_id', 'access', 'read')]
+                 if user.has_group('plm_project.group_plm_project_user')
+                 else [('is_plm', '=', False)]
+        )</field>
+    </record>
+    <record id="access_project_cad_history" model="ir.access">
+        <field name="name">PLM Project: read CAD revision history</field>
+        <field name="model_id" ref="tdb_plm_custom.model_plm_document_history"/>
+        <field name="group_id" ref="plm_project.group_plm_project_user"/>
+        <field name="operation">r</field>
+        <field name="domain">[('document_id.is_plm', '=', True), ('document_id.plm_dms_directory_id', '!=', False)]</field>
+    </record>
+</odoo>

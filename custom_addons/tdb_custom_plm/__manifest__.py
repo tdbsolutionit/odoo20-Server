@@ -5,9 +5,15 @@
     'author': 'TDB',
     'category': 'Manufacturing/Product Lifecycle Management (PLM)',
     'depends': [
-        'rpc', 'plm', 'plm_auto_engcode', 'bus', 'web', 'activity_validation',
+        'rpc',
+        'plm',
+        'bus',
+        'web',
+        'activity_validation',
         'plm_web_3d',
+        'plm_auto_engcode',
         'plm_automated_convertion',
+        'plm_client_customprocedure'
     ],
     'assets': {
         'web.assets_backend': [

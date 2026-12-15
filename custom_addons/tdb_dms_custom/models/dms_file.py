@@ -496,7 +496,7 @@ class DmsFile(models.Model):
         comodel_records = (
             self.env["dms.directory"]
             .with_context(directory_short_name=True)
-            .search_read(domain, ["display_name", "parent_id"])
+            .search_read(domain, ["display_name", "parent_id", "is_project_folder", "is_recycle_bin", "write_date"])
         )
         all_record_ids = [rec["id"] for rec in comodel_records]
         field_range = {}
@@ -507,6 +507,9 @@ class DmsFile(models.Model):
             record_values = {
                 "id": record_id,
                 "display_name": record["display_name"],
+                "write_date": fields.Datetime.to_string(record["write_date"]),
+                "is_recycle_bin": record["is_recycle_bin"],
+                "is_project_folder": record["is_project_folder"] and not record["is_recycle_bin"],
                 "parent_id": parent[0] if parent and parent[0] in all_record_ids else False,
             }
             if enable_counters:

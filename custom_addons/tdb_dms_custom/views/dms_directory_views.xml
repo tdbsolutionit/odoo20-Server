@@ -19,6 +19,7 @@
                 <group name="department_security" string="Phân quyền phòng ban &amp; Quản trị">
                     <group>
                         <field name="can_manage_directory" invisible="1" />
+                        <field name="is_project_folder" widget="boolean_toggle" invisible="is_recycle_bin"/>
                         <field name="can_manage_viewers" invisible="1"/>
                         <field name="can_edit_viewers_inline" invisible="1"/>
                         <field name="restrict_viewers" widget="boolean_toggle" groups="base.group_system"

@@ -1,94 +1,59 @@
-import { Component, onWillStart, proxy, t, useProps } from "@odoo/owl";
-import { FileKanbanController } from "@dms/js/views/file_kanban_controller.esm";
+import { Component, proxy, signal, t, useProps } from "@odoo/owl";
 import { FileKanbanRenderer } from "@dms/js/views/file_kanban_renderer.esm";
-import { FileListController } from "@dms/js/views/file_list_controller.esm";
 import { FileListRenderer } from "@dms/js/views/file_list_renderer.esm";
+import { browser } from "@web/core/browser/browser";
+import { deserializeDateTime } from "@web/core/l10n/dates";
 import { _t } from "@web/core/l10n/translation";
 import { patch } from "@web/core/utils/patch";
 import { useBus, useService } from "@web/core/utils/hooks";
 import { render } from "@web/owl2/utils";
 import { SearchModel } from "@web/search/search_model";
+import { formatDateTime } from "@web/views/fields/formatters";
 
 function isFolderBrowser(searchModel) {
     return searchModel?.globalContext?.tdb_dms_folder_browser
         && ["kanban", "list"].includes(searchModel.env.config.viewType);
 }
 
-function getDirectorySection(searchModel) {
+export function getDirectorySection(searchModel) {
     return searchModel.getSections(
         (section) => section.type === "category" && section.fieldName === "directory_id"
     )[0];
 }
 
-class NewFolderButton extends Component {
-    static template = "tdb_dms_custom.NewFolderButton";
-    props = useProps({});
-
-    setup() {
-        this.orm = useService("orm");
-        this.action = useService("action");
-        this.searchModel = this.env.searchModel;
-        this.state = proxy({ allowedDirectoryId: false, opening: false });
-        onWillStart(() => this.updatePermission());
-        useBus(this.searchModel, "update", () => this.updatePermission());
-    }
-
-    get directoryId() {
-        return getDirectorySection(this.searchModel)?.activeValueId || false;
-    }
-
-    async updatePermission() {
-        await this.searchModel.sectionsPromise;
-        const directoryId = this.directoryId;
-        if (directoryId === this.checkedDirectoryId) {
-            return;
-        }
-        this.checkedDirectoryId = directoryId;
-        this.state.allowedDirectoryId = false;
-        const allowed = directoryId && await this.orm.call("dms.directory", "can_create_subfolder", [[directoryId]]);
-        if (allowed && this.directoryId === directoryId) {
-            this.state.allowedDirectoryId = directoryId;
-        }
-    }
-
-    async openWizard() {
-        const directoryId = this.directoryId;
-        if (!directoryId || directoryId !== this.state.allowedDirectoryId || this.state.opening) {
-            return;
-        }
-        this.state.opening = true;
-        try {
-            const action = await this.orm.call(
-                "dms.directory", "action_open_create_subfolder_wizard", [[directoryId]], { from_files: true }
-            );
-            await this.action.doAction(action, {
-                onClose: async (info) => {
-                    if (info?.dms_subfolder_created) {
-                        this.searchModel.searchPanelInfo.shouldReload = true;
-                        await this.searchModel._notify();
-                        await this.searchModel.sectionsPromise;
-                    }
-                },
-            });
-        } finally {
-            this.state.opening = false;
-        }
-    }
-}
-
-for (const Controller of [FileKanbanController, FileListController]) {
-    patch(Controller, { components: { ...Controller.components, TdbNewFolderButton: NewFolderButton } });
-    patch(Controller.prototype, {
-        get showTdbNewFolderButton() {
-            const searchModel = this.env.searchModel;
-            return isFolderBrowser(searchModel) && !searchModel.globalContext.tdb_dms_plm_projects;
-        },
-    });
+export function formatDmsWriteDate(value) {
+    return value ? formatDateTime(deserializeDateTime(value)) : "";
 }
 
 class FolderBrowser extends Component {
     static template = "tdb_dms_custom.FolderBrowser";
-    props = useProps({ searchModel: t.object(), columnCount: t.number().optional() });
+    props = useProps({
+        searchModel: t.object(),
+        pathOnly: t.boolean().optional(),
+        columnCount: t.number().optional(),
+        columns: t.array().optional(),
+        hasSelectors: t.boolean().optional(),
+        orderBy: t.array().optional(),
+    });
+
+    get trailingColumnCount() {
+        return this.props.columnCount - this.props.columns.length - (this.props.hasSelectors ? 1 : 0);
+    }
+
+    formatFolderWriteDate(folder) {
+        return formatDmsWriteDate(folder.write_date);
+    }
+
+    compareByCurrentSort(left, right, field, leftValue = left[field], rightValue = right[field]) {
+        const order = this.props.orderBy?.[0];
+        if (!order || order.name !== field) {
+            return 0;
+        }
+        const comparison = field === "write_date"
+            ? String(leftValue || "").localeCompare(String(rightValue || ""))
+            : String(leftValue || "").localeCompare(String(rightValue || ""), undefined, { numeric: true, sensitivity: "base" });
+        return order.asc ? comparison : -comparison;
+    }
 
     setup() {
         this.action = useService("action");
@@ -106,7 +71,16 @@ class FolderBrowser extends Component {
         const section = this.section;
         const selected = section?.values.get(section.activeValueId);
         const ids = selected?.childrenIds ?? section?.rootIds ?? [];
-        return ids.filter(Boolean).map((id) => section.values.get(id));
+        return ids.filter(Boolean).map((id) => section.values.get(id)).sort((left, right) => {
+            const order = this.props.orderBy?.[0];
+            const field = order?.name;
+            const nameOrder = field === "write_date"
+                ? this.compareByCurrentSort(left, right, field, left.write_date, right.write_date)
+                : field === "mimetype"
+                    ? this.compareByCurrentSort(left, right, field, "ThÆ° má»¥c", "ThÆ° má»¥c")
+                    : this.compareByCurrentSort(left, right, "name", left.display_name, right.display_name);
+            return nameOrder || left.id - right.id;
+        });
     }
 
     get ancestors() {
@@ -124,6 +98,14 @@ class FolderBrowser extends Component {
             id = folder.parentId;
         }
         return path.reverse();
+    }
+
+    get projectFolder() {
+        const searchModel = this.props.searchModel;
+        if (searchModel.env.config.viewType !== "list") {
+            return;
+        }
+        return this.ancestors.findLast((folder) => folder.is_project_folder);
     }
 
     openFolder(id) {
@@ -148,6 +130,117 @@ class FolderBrowser extends Component {
     }
 }
 
+class ProjectFolderTree extends FolderBrowser {
+    static template = "tdb_dms_custom.ProjectFolderTree";
+    panel = signal.ref();
+
+    setup() {
+        super.setup();
+        this.collapsed = proxy({});
+        const width = Number(browser.localStorage.getItem("tdb_dms_project_tree_width"));
+        this.panelSize = proxy({ width: Number.isFinite(width) && width > 0 ? width : 0 });
+    }
+
+    get maxPanelWidth() {
+        return Math.max(144, Math.floor(window.innerWidth / 2));
+    }
+
+    get panelWidth() {
+        const defaultWidth = 200;
+        return Math.min(this.maxPanelWidth, this.panelSize.width || defaultWidth);
+    }
+
+    resizePanel(width) {
+        this.panelSize.width = Math.max(144, Math.min(this.maxPanelWidth, Math.round(width)));
+    }
+
+    startPanelResize(event) {
+        if (event.button !== 0 || this.resizeDrag) {
+            return;
+        }
+        const panel = this.panel();
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        this.resizeDrag = {
+            pointerId: event.pointerId,
+            x: event.clientX,
+            width: panel.getBoundingClientRect().width,
+            direction: getComputedStyle(panel).direction === "rtl" ? -1 : 1,
+        };
+    }
+
+    movePanelResize(event) {
+        const drag = this.resizeDrag;
+        if (drag?.pointerId === event.pointerId) {
+            this.resizePanel(drag.width + (event.clientX - drag.x) * drag.direction);
+        }
+    }
+
+    stopPanelResize(event) {
+        if (this.resizeDrag?.pointerId === event.pointerId) {
+            this.resizeDrag = null;
+            this.savePanelWidth();
+        }
+    }
+
+    resizePanelWithKeyboard(event) {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+            return;
+        }
+        event.preventDefault();
+        const panel = this.panel();
+        const direction = getComputedStyle(panel).direction === "rtl" ? -1 : 1;
+        const step = event.key === "ArrowRight" ? 16 : -16;
+        this.resizePanel(panel.getBoundingClientRect().width + step * direction);
+        this.savePanelWidth();
+    }
+
+    savePanelWidth() {
+        if (this.panelSize.width) {
+            browser.localStorage.setItem("tdb_dms_project_tree_width", this.panelSize.width);
+        }
+    }
+
+    get visibleFolders() {
+        const root = this.projectFolder;
+        const folders = [];
+        if (root) {
+            const values = this.section.values;
+            const addFolder = (folder, ancestorLines, isLast) => {
+                const children = folder.childrenIds.map((id) => values.get(id)).filter(Boolean).sort((left, right) => {
+                    const order = this.props.orderBy?.[0];
+                    const field = order?.name;
+                    const nameOrder = field === "write_date"
+                        ? this.compareByCurrentSort(left, right, field, left.write_date, right.write_date)
+                        : field === "mimetype"
+                            ? this.compareByCurrentSort(left, right, field, "ThÆ° má»¥c", "ThÆ° má»¥c")
+                            : this.compareByCurrentSort(left, right, "name", left.display_name, right.display_name);
+                    return nameOrder || left.id - right.id;
+                });
+                folders.push({
+                    id: folder.id,
+                    name: folder.display_name,
+                    ancestorLines,
+                    isLast,
+                    hasChildren: children.length > 0,
+                });
+                if (!this.collapsed[folder.id]) {
+                    const childLines = isLast === undefined ? [] : [...ancestorLines, !isLast];
+                    children.forEach((child, index) => {
+                        addFolder(child, childLines, index === children.length - 1);
+                    });
+                }
+            };
+            addFolder(root, []);
+        }
+        return folders;
+    }
+
+    toggleBranch(folder) {
+        this.collapsed[folder.id] = !this.collapsed[folder.id];
+    }
+}
+
 patch(SearchModel.prototype, {
     _getCategoryDomain(excludedCategoryId) {
         const domain = super._getCategoryDomain(excludedCategoryId);
@@ -157,6 +250,23 @@ patch(SearchModel.prototype, {
             );
         }
         return domain;
+    },
+});
+
+patch(FileListRenderer, {
+    components: { ...FileListRenderer.components, TdbProjectFolderTree: ProjectFolderTree },
+});
+
+patch(FileListRenderer.prototype, {
+    onClickSortColumn(column) {
+        if (this.preventReorder) {
+            this.preventReorder = false;
+            return;
+        }
+        if (this.editedRecord() || this.props.list.model.useSampleModel || !this.isSortable(column)) {
+            return;
+        }
+        this.props.list.sortBy(column.name).then(() => render(this));
     },
 });
 

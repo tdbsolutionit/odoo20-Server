@@ -21,9 +21,17 @@ import logging
 from markupsafe import Markup
 from odoo import models, fields, api, _
 from odoo.exceptions import AccessError, UserError, ValidationError
+from .plm_cad_open import ASSEMBLY_CHECK_IN, ASSEMBLY_CHECK_IN_CONTEXT
 
 _logger = logging.getLogger(__name__)
+_checkin_trace = logging.getLogger(f"{__name__}.checkin_trace")
 _COPY_REVISION_RELATIONS = object()
+_CAD_COMPONENT_PREVIEW = object()
+_PRODUCT_IMAGE_FIELDS = {
+    f"{prefix}_{size}"
+    for prefix in ("image", "image_variant")
+    for size in (1920, 1024, 512, 256, 128)
+}
 
 
 class IrAttachment(models.Model):
@@ -1303,7 +1311,7 @@ class IrAttachment(models.Model):
         self._finish_plm_checkout(self)
         return True
 
-    def _finish_plm_checkout(self, selected):
+    def _finish_plm_checkout(self, selected, cad=False):
         """Validate and finish complete check-out scopes inside one transaction."""
         selected.check_access("write")
         selected._check_key_holder_permission()
@@ -1316,14 +1324,42 @@ class IrAttachment(models.Model):
             raise UserError(_("The check-out changed. Please retry."))
         documents.check_access("write")
         documents._require_own_checkout()
+        documents._checkSavingError()
         for doc in documents:
             if doc.engineering_state not in ("draft", False) or doc.has_error or not doc.name or not doc.file_size:
                 raise UserError(_("Cannot check in '%s'. Verify the document state and the last CAD save.") % doc.name)
         documents._create_document_history_snapshot(
             description=_("Lưu khi Check-in bản vẽ"), user_id=self.env.user,
         )
+        scoped_rows = scope.filtered("checkout_root_id") if cad else scope.browse()
+        if scoped_rows:
+            self.env["plm.cad.open"].sudo().with_context(
+                tdb_assembly_check_in=ASSEMBLY_CHECK_IN_CONTEXT,
+            ).create([
+                {
+                    "document_id": row.documentid.id,
+                    "userid": self.env.uid,
+                    "hostname": row.hostname,
+                    "pws_path": row.hostpws,
+                    "operation_type": ASSEMBLY_CHECK_IN,
+                }
+                for row in scoped_rows
+            ])
         scope.unlink()
         return documents
+
+    def is_last_save_ok(self):
+        threads = self.env["plm.dbthread"]
+        cad_opens = self.env["plm.cad.open"].sudo()
+        for document in self:
+            thread = threads.get_last_dbthread(
+                f"{document.engineering_code}_{document.engineering_revision}"
+            )
+            if thread.done and thread.error_message:
+                saved = cad_opens.getLastCadSave(document)
+                if not saved or saved.create_date <= thread.write_date:
+                    return False
+        return True
 
     def action_web_checkin(self):
         self.ensure_one()
@@ -1877,6 +1913,20 @@ class IrAttachment(models.Model):
         """Lưu tài liệu CAD và giữ nguyên các chi tiết tham chiếu đã đóng băng."""
         self._check_cad_access_token()
         component_props, document_props, thread_code = clientArg[0]
+        _logger.info(
+            "CAD comment trace: document_code=%r revision=%r "
+            "document_desc_modify_present=%s document_desc_modify_nonempty=%s "
+            "part_desc_modify_present=%s part_desc_modify_nonempty=%s "
+            "document_fields=%s part_fields=%s",
+            document_props.get('engineering_code'),
+            document_props.get('engineering_revision'),
+            'desc_modify' in document_props,
+            bool(document_props.get('desc_modify')),
+            'desc_modify' in component_props,
+            bool(component_props.get('desc_modify')),
+            sorted(document_props),
+            sorted(component_props),
+        )
         hostname, pws_path = clientArg[1:3]
         document = self.getDocumentBrws(document_props).filtered('is_plm')
         thread_rows = self.env['plm.dbthread'].search([
@@ -1955,21 +2005,64 @@ class IrAttachment(models.Model):
         return False
 
     @api.model
+    def sent_check_out_requests(self, document_id, host_name=None, host_pws=None):
+        # Legacy SolidWorks sends all three arguments inside one XML-RPC array.
+        if isinstance(document_id, (list, tuple)) and host_name is None and host_pws is None:
+            if len(document_id) != 3:
+                raise UserError(_("Invalid CAD check-in request arguments."))
+            document_id, host_name, host_pws = document_id
+        document = self.browse([document_id]).exists()
+        if not document:
+            return True
+        document.check_access("read")
+        _document_id, action, _message = document.canCheckOut1(host_name, host_pws)
+        if action != "check_out_by_user":
+            return True
+
+        holder = document.key_holder_id or document._getCheckOutUser()
+        if not holder or holder == self.env.user:
+            return True
+
+        # Validate the caller before scheduling notifications. Mail inherits its
+        # context for post-commit delivery under Odoo's service user.
+        self._check_cad_active_token()
+        self.env["mail.activity"].with_context(odooPLM=False).create({
+            "res_id": document.id,
+            "res_model_id": self.env["ir.model"]._get_id(self._name),
+            "user_id": holder.id,
+            "summary": _("Check-In request"),
+            "note": _("User %(user)s requested this document to make modifications.",
+                      user=self.env.user.display_name),
+            "activity_type_id": self.env.ref("plm.mail_activity_check_out_request").id,
+            "date_deadline": fields.Date.context_today(document),
+        })
+        return True
+
+    @api.model
     def CheckIn2(self, request, default=None, force=False):
         self._check_cad_access_token()
         if not request:
             return []
-        if self.CheckInRecursive2(request[0], default=default, force=force, recursive=False):
-            return [request[0]]
-        return []
+        try:
+            done = self.CheckInRecursive2(request[0], default=default, force=force, recursive=False)
+        except (AccessError, UserError) as error:
+            _checkin_trace.debug("CheckIn2 uid=%s fault=%s", self.env.uid, type(error).__name__)
+            raise
+        _checkin_trace.debug("CheckIn2 uid=%s response_items=%s", self.env.uid, int(bool(done)))
+        return [request[0]] if done else []
 
     def _preCheckInRecursive_all(self, root_id):
-        rows = root_id._plm_checkouts().filtered(lambda row: row.checkout_root_id == root_id)
-        if not rows:
+        if not root_id.is_plm:
             return super()._preCheckInRecursive_all(root_id)
+        # An independent checkout only owns the root. The CAD structure can
+        # include children checked out separately, including legacy rows without a key.
+        rows = root_id._plm_checkouts().filtered(
+            lambda row: row.userid == self.env.user and row.checkout_root_id == root_id
+        )
+        documents = root_id | rows._checkout_scope().documentid.with_env(self.env)
         result = {"to_check_2d": [], "to_check_3d": [], "info": [], "root_ent": False}
         delta = self.getPlmDTDelta()
-        for doc in rows._checkout_scope().documentid.with_env(self.env):
+        for doc in documents:
             doc.check_access("read")
             data, status = self.fill_up_check_in_status(doc, delta, doc == root_id)
             bucket = "info"
@@ -1982,6 +2075,18 @@ class IrAttachment(models.Model):
     def CheckInRecursive2(self, involved_docs_dict, **kargs):
         self._check_cad_access_token()
         data = json.loads(involved_docs_dict) if isinstance(involved_docs_dict, str) else involved_docs_dict or {}
+        if _checkin_trace.isEnabledFor(logging.DEBUG) and kargs.get("recursive") is False:
+            allowed_fields = ("id", "ent_id", "_id", "documentID", "engineering_revision", "checked")
+            rows = [
+                {field: values[field] for field in allowed_fields
+                 if type(values.get(field)) in (int, bool)}
+                for values in data.get("to_check_in", [])
+                if isinstance(values, dict)
+            ]
+            _checkin_trace.debug(
+                "CheckIn2 uid=%s force=%s to_check_in=%s",
+                self.env.uid, kargs.get("force") is True, json.dumps(rows),
+            )
         listed, selected = self.browse(), self.browse()
         for values in data.get("to_check_in", []):
             doc = self._exact_cad_checkout_document(values)
@@ -1992,7 +2097,19 @@ class IrAttachment(models.Model):
                 selected |= doc
         if not selected:
             return True
-        listed._finish_plm_checkout(selected)
+        # Some CAD clients send a separate check-in for each member after
+        # the first call has already finished the complete Assembly checkout.
+        idle = selected - selected._plm_checkouts().documentid.with_env(self.env)
+        if idle:
+            completed = self.env["plm.cad.open"].sudo().search([
+                ("document_id", "in", idle.ids),
+                ("userid", "=", self.env.uid),
+                ("operation_type", "=", ASSEMBLY_CHECK_IN),
+                ("create_date", ">=", fields.Datetime.subtract(fields.Datetime.now(), minutes=2)),
+            ]).document_id.with_env(self.env)
+            selected -= completed
+        if selected:
+            listed._finish_plm_checkout(selected, cad=True)
         return True
 
     @api.model_create_multi
@@ -2012,6 +2129,10 @@ class IrAttachment(models.Model):
                 vals['plm_access_id'] = self._get_plm_access_for(vals.get('engineering_code')).id
         return super().create(vals_list)
 
+    def update_component_preview(self, product_id=False):
+        return super(IrAttachment, self.with_context(tdb_cad_component_preview=_CAD_COMPONENT_PREVIEW)
+                     ).update_component_preview(product_id=product_id)
+
     def write(self, vals):
         """Kế thừa write của ir.attachment:
         1. Kiểm tra quyền giữ Key nếu có thay đổi nội dung file (chỉ áp dụng cho tài liệu PLM).
@@ -2019,6 +2140,20 @@ class IrAttachment(models.Model):
         3. Chặn cập nhật từ CAD khi token hết hạn.
         4. Đóng băng tài liệu khi đã Ban hành (released/obsoleted): không cho sửa tên, mã, hoặc tệp.
         """
+        # The product image can be backed by a legacy attachment marked as PLM.
+        # Its binary belongs to the image field, separate from the CAD document.
+        if (self.env.su and self.env.context.get("tdb_cad_component_preview") is _CAD_COMPONENT_PREVIEW
+                and set(vals) == {"raw"}):
+            previews = self.filtered(lambda attachment: (
+                attachment.res_model in ("product.template", "product.product")
+                and attachment.res_field in _PRODUCT_IMAGE_FIELDS
+            ))
+            if previews:
+                super(IrAttachment, previews).write(vals)
+                self -= previews
+                if not self:
+                    return True
+
         # Chặn sửa tên tài liệu, mã kỹ thuật hoặc tệp CAD khi tài liệu đã ban hành (released) hoặc obsoleted
         if {'key_holder_id', 'key_transfer_root_id'}.intersection(vals) and not self.env.su and any(self.mapped('is_plm')):
             raise UserError(_("Use Check-out or Transfer Key to change the key holder."))

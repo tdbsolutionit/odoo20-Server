@@ -10,6 +10,11 @@ except ImportError:
 class DmsDirectory(models.Model):
     _inherit = "dms.directory"
 
+    is_project_folder = fields.Boolean(
+        string="Là thư mục dự án",
+        help="Hiển thị cây thư mục riêng khi chọn thư mục này trong dạng danh sách.",
+    )
+
     is_recycle_bin = fields.Boolean(
         string="Là Thùng Rác (Recycle Bin)",
         default=False,
