@@ -46,8 +46,7 @@ msgstr ""
 
 #. module: plm
 # Menu Quan hệ linh kiện con
-#: model:ir.ui.menu,name:plm.menu_relation_normal
-#: model:ir.actions.act_window,name:plm.plm_action_normal_form
+#: model:ir.ui.menu,name:plm.menu_relation_normal model:ir.actions.act_window,name:plm.plm_action_normal_form
 msgid "Search on Normal Bill of Materials"
 msgstr ""
 
@@ -608,8 +607,7 @@ msgid "Sub Assemblies"
 msgstr ""
 
 #. module: tdb_plm_custom
-#: model:ir.model.fields.selection,name:plm.selection__mrp_bom__type__normal
-#: model:ir.model.fields.selection,name:plm.selection__plm_bom_report_wizard__bom_type__normal
+#: model:ir.model.fields.selection,name:plm.selection__mrp_bom__type__normal model:ir.model.fields.selection,name:plm.selection__plm_bom_report_wizard__bom_type__normal model:ir.model.fields.selection,name:mrp.selection__mrp_bom__type__normal
 msgid "Normal BoM"
 msgstr ""
 
@@ -684,7 +682,7 @@ msgid "Batch Size"
 msgstr ""
 
 #. module: tdb_plm_custom
-#: model:ir.model.fields,field_description:mrp_account.field_mrp_bom__extra_cost
+#: model:ir.model.fields,field_description:mrp_account.field_mrp_bom__extra_cost model_terms:ir.ui.view,arch_db:mrp_account.mrp_account_inherits_mrp_bom_form_view
 msgid "Extra Cost"
 msgstr ""
 
@@ -2774,7 +2772,14 @@ msgstr ""
 
 #. module: tdb_plm_custom
 #: model_terms:ir.ui.view,arch_db:tdb_plm_custom.plm_ir_attachment_form_inherit_tdb
-msgid "Sync BOM to Production"
+#: model_terms:ir.ui.view,arch_db:tdb_plm_custom.plm_product_product_normal_form_view_inherit_tdb
+msgid "Create Manufacturing BoM"
+msgstr ""
+
+#. module: tdb_plm_custom
+#: model_terms:ir.ui.view,arch_db:tdb_plm_custom.plm_ir_attachment_form_inherit_tdb
+#: model_terms:ir.ui.view,arch_db:tdb_plm_custom.plm_product_product_normal_form_view_inherit_tdb
+msgid "Create a Manufacturing BoM from this assembly revision's Engineering BoM?"
 msgstr ""
 
 #. module: tdb_plm_custom
@@ -3106,4 +3111,60 @@ msgstr ""
 #. module: tdb_plm_custom
 #: model_terms:ir.ui.view,arch_db:tdb_plm_custom.view_plm_upload_printout_wizard_form
 msgid "Saved File Name"
+msgstr ""
+
+
+#. module: tdb_plm_custom
+#: model:ir.model.fields.selection,name:plm_engineering.selection__mrp_bom__type__ebom
+msgid "Engineering BoM"
+msgstr ""
+
+#. module: tdb_plm_custom
+#: model:ir.ui.menu,name:plm_engineering.menu_relation_ebom
+msgid "Search on Engineering Bill of Materials"
+msgstr ""
+
+#. module: tdb_plm_custom
+#: model:ir.actions.act_window,name:plm_engineering.plm_action_ebom_form
+msgid "Engineering BoMs"
+msgstr ""
+
+#. module: tdb_plm_custom
+#. odoo-javascript
+#: model_terms:ir.ui.view,arch_db:mrp.report_mrp_bom code:addons/tdb_plm_custom/static/src/xml/translated_labels.xml:0
+msgid "Total Cost"
+msgstr ""
+
+#. module: tdb_plm_custom
+#: model_terms:ir.ui.view,arch_db:mrp.mrp_bom_line_view_list model_terms:ir.ui.view,arch_db:mrp.mrp_bom_line_view_pivot model_terms:ir.ui.view,arch_db:mrp.mrp_bom_line_view_search
+msgid "Final Product"
+msgstr ""
+
+#. module: tdb_plm_custom
+#: model_terms:ir.ui.view,arch_db:product.product_template_tree_view model_terms:ir.ui.view,arch_db:product.product_product_tree_view model_terms:ir.ui.view,arch_db:product.product_view_list_qty model_terms:ir.ui.view,arch_db:stock.product_product_stock_tree
+msgid "On Hand"
+msgstr ""
+
+#. module: tdb_plm_custom
+#: model_terms:ir.ui.view,arch_db:tdb_sale_custom.product_template_sale_tree_view_inherit_tdb
+msgid "Delete"
+msgstr ""
+
+
+#. module: tdb_plm_custom
+#. odoo-javascript
+#: code:addons/tdb_plm_custom/static/src/xml/translated_labels.xml:0
+msgid "Default font"
+msgstr ""
+
+#. module: tdb_plm_custom
+#. odoo-javascript
+#: code:addons/tdb_plm_custom/static/src/xml/translated_labels.xml:0
+msgid "Default system font"
+msgstr ""
+
+#. module: tdb_plm_custom
+#. odoo-python
+#: code:addons/tdb_plm_custom/models/product_product.py:0 code:addons/tdb_plm_custom/models/product_template.py:0
+msgid "Products"
 msgstr ""

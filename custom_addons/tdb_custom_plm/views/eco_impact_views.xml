@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="eco_impact_form" model="ir.ui.view">
+        <field name="name">tdb.plm.eco.impact.form</field>
+        <field name="model">mail.activity</field>
+        <field name="inherit_id" ref="tdb_custom_plm.eco_affected_revisions_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='tdb_eco_revision_ids']/.." position="after">
+                <div class="w-100 mw-100 mt-3" invisible="not tdb_is_eco_order">
+                    <separator string="Impact Review"/>
+                    <div class="d-flex flex-wrap gap-2 mb-2">
+                        <button name="action_tdb_refresh_bom_impact" type="object" string="Refresh BoM Impact"
+                                class="btn-secondary" invisible="not active or plm_state != 'eco' or not tdb_can_manage_plm_activity"
+                                confirm="Refresh the preview and clear selections for BoMs that have yet to be applied?"/>
+                        <button name="action_tdb_apply_bom_impact" type="object" string="Apply Selected BoMs"
+                                class="btn-primary" invisible="not active or plm_state != 'eco' or not tdb_can_manage_plm_activity"
+                                confirm="Apply the reviewed replacements to the selected BoMs?"/>
+                        <button name="action_tdb_review_impact_orders" type="object" string="Manufacturing Orders"
+                                class="btn-secondary" groups="mrp.group_mrp_user"/>
+                        <button name="action_tdb_review_impact_purchases" type="object" string="Purchase Orders"
+                                class="btn-secondary" groups="purchase.group_purchase_user"/>
+                        <button name="action_tdb_review_impact_stock" type="object" string="Inventory"
+                                class="btn-secondary" groups="stock.group_stock_user"/>
+                    </div>
+                    <field name="tdb_eco_bom_impact_ids" nolabel="1"
+                           readonly="not active or plm_state != 'eco' or not tdb_can_manage_plm_activity">
+                        <list editable="bottom" create="0" delete="0">
+                            <field name="selected" readonly="applied_at"/>
+                            <field name="bom_id"/>
+                            <field name="summary"/>
+                            <field name="applied_bom_id"/>
+                            <field name="applied_at"/>
+                            <field name="applied_by" optional="hide"/>
+                        </list>
+                    </field>
+                    <group>
+                        <field name="tdb_eco_production_decision" groups="mrp.group_mrp_user"
+                               readonly="not active or plm_state != 'eco'"/>
+                        <field name="tdb_eco_purchase_decision" groups="purchase.group_purchase_user"
+                               readonly="not active or plm_state != 'eco'"/>
+                        <field name="tdb_eco_stock_decision" groups="stock.group_stock_user"
+                               readonly="not active or plm_state != 'eco'"/>
+                    </group>
+                </div>
+            </xpath>
+        </field>
+    </record>
+    <record id="eco_impact_purchase_list" model="ir.ui.view">
+        <field name="name">purchase.order.line.eco.impact.list</field>
+        <field name="model">purchase.order.line</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0">
+                <field name="order_id"/>
+                <field name="product_id"/>
+                <field name="state"/>
+                <field name="product_qty"/>
+                <field name="qty_received"/>
+                <field name="uom_id"/>
+                <field name="date_planned"/>
+            </list>
+        </field>
+    </record>
+    <record id="eco_impact_quant_list" model="ir.ui.view">
+        <field name="name">stock.quant.eco.impact.list</field>
+        <field name="model">stock.quant</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0">
+                <field name="product_id"/>
+                <field name="warehouse_id"/>
+                <field name="location_id"/>
+                <field name="lot_id" optional="hide"/>
+                <field name="quantity"/>
+                <field name="reserved_quantity"/>
+                <field name="available_quantity"/>
+                <field name="uom_id"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+</odoo>

@@ -128,15 +128,12 @@
                 <field name="has_drawing" invisible="1"/>
                 <field name="drawing_count" invisible="1"/>
                 <field name="source_3d_count" invisible="1"/>
-                <field name="child_document_count" invisible="1"/>
-
-                <!-- Nút Đồng bộ BOM sang Sản xuất (HT-2.2) -->
-                <button name="action_sync_cad_bom_to_mrp"
+                <button name="action_create_manufacturing_bom"
                         type="object"
-                        string="Sync BOM to Production"
+                        string="Create Manufacturing BoM"
                         class="btn-primary"
-                        invisible="child_document_count == 0 or document_type != '3d'"
-                        confirm="The system will automatically create/update Components and Bill of Materials (BOM) from this CAD assembly. Do you want to proceed?"/>
+                        invisible="not is_solidworks_assembly"
+                        confirm="Create a Manufacturing BoM from this assembly revision's Engineering BoM?"/>
 
                 <button name="action_unlock_key"
                         type="object"
@@ -419,8 +416,8 @@
             <xpath expr="//page[@name='workflow_section']//label[@for='write_uid']" position="attributes">
                 <attribute name="string">Last Updated By</attribute>
             </xpath>
-            <xpath expr="//page[@name='workflow_section']//label[@for='engineering_workflow_user']" position="attributes">
-                <attribute name="string">Workflow Approver</attribute>
+            <xpath expr="//page[@name='workflow_section']//group[div[@name='workflow_user_div']]" position="attributes">
+                <attribute name="invisible">1</attribute>
             </xpath>
             <xpath expr="//page[@name='workflow_section']//div[@name='attachment_release_user_div']/.." position="attributes">
                 <attribute name="string">User</attribute>

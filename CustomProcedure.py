@@ -81,6 +81,16 @@ def hookEditDocComment(clerk):
     return S_OK
 
 
+def clerckHook_checkAutoAssignDocName(self):
+    # The native save reaches this point after checkout and before collecting
+    # the CAD structure. Recheck the editor now that the file can be saved.
+    if type(self).checkAutoAssignDocName(self):
+        return True
+    if self.activeEditor.lower() == 'solidworks' and self.application.HasToBeSaved():
+        return not self.editorSave(rebuild=True)
+    return False
+
+
 def readable_checkin_warning(message):
     if not message.startswith('Unable to Check-In recursively'):
         return message

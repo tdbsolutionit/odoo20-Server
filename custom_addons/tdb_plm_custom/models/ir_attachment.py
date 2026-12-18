@@ -246,7 +246,7 @@ class IrAttachment(models.Model):
             "context": {"default_document_id": self.id},
         }
 
-    def _create_document_history_snapshot(self, description=None, user_id=None, custom_datas=None):
+    def _create_document_history_snapshot(self, description=None, user_id=None, custom_datas=None, *, skip_empty=False):
         """Tạo snapshot phiên bản tệp lưu vào plm.document.history (chống trùng lặp tuyệt đối)."""
         if 'plm.document.history' not in self.env:
             return
@@ -295,6 +295,8 @@ class IrAttachment(models.Model):
                     except Exception:
                         raw_bytes = snapshot_datas.encode()
 
+            if skip_empty and not raw_bytes:
+                continue
             if last_history and not self.env.context.get('force_create_snapshot'):
                 previous_bytes = last_history.get_raw_data()
                 if previous_bytes == raw_bytes and (raw_bytes or not doc.file_size):
@@ -2407,7 +2409,7 @@ class IrAttachment(models.Model):
             product = linked
         return product, document
 
-    def _get_or_create_related_product(self, *, keep_draft=False):
+    def _get_or_create_related_product(self):
         """Resolve a product at the exact revision of this CAD document."""
         self.ensure_one()
         if not self.try_lock_for_update():
@@ -2460,7 +2462,7 @@ class IrAttachment(models.Model):
                 prod_vals["image_1920"] = self.preview
 
             product = Product.create(prod_vals)
-            if not keep_draft and self.engineering_state and self.engineering_state != "draft":
+            if self.engineering_state and self.engineering_state != "draft":
                 try:
                     self._tdb_sync_state_record(product.product_tmpl_id or product, {"engineering_state": self.engineering_state})
                 except Exception as e:
@@ -2494,209 +2496,19 @@ class IrAttachment(models.Model):
             ("id", "!=", self.id),
         ], order="engineering_revision desc, id desc", limit=1) or child
 
-    def _refresh_child_revisions_for_bom(self):
-        """Use the latest revision of each child code in a draft assembly."""
+    def action_create_manufacturing_bom(self):
         self.ensure_one()
-        if self.engineering_state != "draft":
-            return 0
-        updated = 0
-        for relation in self.child_relation_ids:
-            child = relation.child_id
-            if relation.link_kind == "LyTree" or not child or not child.engineering_code:
-                continue
-            latest = self._latest_assembly_child_revision(child, relation.link_kind)
-            if latest == child:
-                continue
-            if self.child_relation_ids.filtered(
-                lambda other: other.id != relation.id and other.child_id == latest
-                and other.link_kind == relation.link_kind
-            ):
-                continue
-            relation.sudo().with_context(skip_relation_audit=True).write({"child_id": latest.id})
-            updated += 1
-        return updated
-
-    def action_sync_cad_bom_to_mrp(self):
-        """Tự động hóa 1-Click: Từ Cụm Assembly CAD (3D) đồng bộ toàn bộ Part/Assembly thành
-        Sản phẩm (product.product) và dựng cây định mức vật tư (mrp.bom & mrp.bom.line).
-        - Kiểm tra điều kiện Cụm lắp ráp 3D và quan hệ chi tiết con.
-        - Khởi tạo Sản phẩm cha và BOM Header (mrp.bom) có source_id trỏ về Assembly CAD.
-        - Bóc tách toàn bộ chi tiết con, khởi tạo linh kiện con, gom nhóm số lượng.
-        - Dọn sạch dòng BoM cũ (tránh trùng lặp khi đồng bộ lại) và tạo các mrp.bom.line mới.
-        - Ghi nhận Audit Trail vào Chatter và mở Form view của BOM vừa tạo.
-        """
-        self.ensure_one()
-
-        # 1. Kiểm tra điều kiện tài liệu CAD
-        if self.document_type != "3d":
-            raise UserError(_(
-                "Tính năng Đồng bộ BOM sang Sản xuất chỉ áp dụng cho tài liệu Mô hình 3D (Assembly/Part).\n"
-                "Tài liệu '%s' có kiểu là: %s."
-            ) % (self.name or self.engineering_code, self.document_type))
-
-        self._refresh_child_revisions_for_bom()
-
-        # Lấy các quan hệ chi tiết con (loại bỏ quan hệ bản vẽ 2D LyTree và self-reference)
-        child_relations = self.child_relation_ids.filtered(
-            lambda r: r.link_kind != "LyTree" and r.child_id and r.child_id.id != self.id
+        self.check_access("read")
+        if not self.is_solidworks_assembly:
+            raise UserError(_("Open a SolidWorks assembly to create its Manufacturing BoM."))
+        products = self.linkedcomponents.filtered(
+            lambda product: product.engineering_revision == self.engineering_revision
         )
-        if not child_relations:
+        if len(products) != 1:
             raise UserError(_(
-                "Tài liệu Cụm lắp ráp '%s' hiện chưa có chi tiết con nào trong cây cấu trúc (Child Documents).\n"
-                "Vui lòng kiểm tra lại cấu trúc tham chiếu CAD trước khi đồng bộ BOM."
-            ) % (self.name or self.engineering_code))
-
-        # 2. Khởi tạo / Lấy Sản phẩm đại diện Cụm cha
-        # A newly mapped parent needs to remain editable until its BOM is reviewed.
-        parent_product = self._get_or_create_related_product(keep_draft=True)
-
-        components = {}
-        for rel in child_relations:
-            child_doc = rel.child_id
-            if not child_doc.exists():
-                continue
-            child_prod = child_doc._get_or_create_related_product()
-            if child_prod.id not in components:
-                components[child_prod.id] = {"product": child_prod, "source_doc": child_doc, "qty": 1}
-            else:
-                components[child_prod.id]["qty"] += 1
-        if not components:
-            raise UserError(_("Không tìm thấy linh kiện con hợp lệ để tạo Định mức vật tư (BOM)."))
-
-        # 3. Tìm hoặc Tạo mới BOM Header (mrp.bom)
-        Bom = self.env["mrp.bom"].sudo()
-        product_domain = [("product_id", "=", parent_product.id), ("type", "=", "normal")]
-        source_domain = [("source_id", "=", self.id)]
-        existing_boms = Bom.search(product_domain + source_domain, order="id desc")
-        previous_bom = existing_boms[:1]
-        target_sources = {item["source_doc"].id: item["product"].id for item in components.values()}
-        bom = existing_boms.filtered(lambda candidate: {
-            line.source_id.id: line.product_id.id for line in candidate.bom_line_ids if line.source_id
-        } == target_sources)[:1]
-        if not bom and not previous_bom:
-            bom = Bom.search(product_domain + [("source_id", "=", False)], limit=1)
-        # Use quantities recorded for this CAD source when replacing a BOM
-        # that was mapped to the wrong parent revision. Leave that BOM intact.
-        legacy_bom = previous_bom or Bom.search(source_domain + [
-            ("product_id", "!=", parent_product.id), ("type", "=", "normal"),
-            ("engineering_revision", "!=", self.engineering_revision),
-        ], limit=1) if not bom else Bom.browse()
-
-        bom_vals = {
-            "product_tmpl_id": parent_product.product_tmpl_id.id,
-            "product_id": parent_product.id,
-            "product_qty": max(1, int(round(legacy_bom.product_qty))) if legacy_bom else 1,
-            "type": "normal",
-            "source_id": self.id,
-            "code": (f"{self.engineering_code or self.name}/BOM-{len(existing_boms) + 1}"
-                     if previous_bom and not bom else self.engineering_code or self.name),
-        }
-        if previous_bom and not bom:
-            # Odoo chooses the lower sequence first for the same finished product.
-            bom_vals["sequence"] = previous_bom.sequence - 1
-        if not bom:
-            bom = Bom.create(bom_vals)
-        else:
-            update_vals = {}
-            if not bom.source_id:
-                update_vals["source_id"] = self.id
-            if not bom.product_id:
-                update_vals["product_id"] = parent_product.id
-            if update_vals:
-                bom.write(update_vals)
-
-        # 5. Cập nhật các dòng định mức (mrp.bom.line):
-        # Thu thập các dòng BOM hiện có để bảo toàn số lượng thực tế đã được xác định trước đó
-        # (ví dụ: số lượng chính xác 4 bulông, 2 thanh giằng do SolidWorks Add-in Check-in đẩy lên).
-        existing_lines_by_prod = {}
-        existing_lines_by_source = {}
-        for line in bom.bom_line_ids:
-            if line.product_id:
-                existing_lines_by_prod[line.product_id.id] = line
-            if line.source_id:
-                existing_lines_by_source[line.source_id.id] = line
-        legacy_lines_by_source = {line.source_id.id: line for line in legacy_bom.bom_line_ids if line.source_id}
-        legacy_lines_by_code = {
-            line.source_id.engineering_code: line for line in legacy_bom.bom_line_ids
-            if line.source_id and line.source_id.engineering_code
-        }
-
-        BomLine = self.env["mrp.bom.line"].sudo().with_context(skip_line_audit=True)
-        active_line_ids = set()
-
-        for item in components.values():
-            child_prod = item["product"]
-            child_doc = item["source_doc"]
-
-            # Ưu tiên tìm dòng BOM đã có sẵn theo sản phẩm hoặc tài liệu nguồn CAD
-            existing_line = existing_lines_by_prod.get(child_prod.id) or existing_lines_by_source.get(child_doc.id)
-
-            if existing_line and existing_line.exists():
-                # Bảo toàn số lượng thực tế đã có từ trước dưới dạng số nguyên
-                # Chỉ lấy số lượng mặc định 1 nếu số lượng cũ không hợp lệ hoặc <= 0
-                raw_qty = existing_line.product_qty if existing_line.product_qty > 0 else item["qty"]
-                preserved_qty = max(1, int(round(raw_qty)))
-                vals_to_update = {}
-                if existing_line.product_id.id != child_prod.id:
-                    vals_to_update["product_id"] = child_prod.id
-                if not existing_line.source_id or existing_line.source_id.id != child_doc.id:
-                    vals_to_update["source_id"] = child_doc.id
-                if existing_line.product_qty != preserved_qty:
-                    vals_to_update["product_qty"] = preserved_qty
-                if vals_to_update:
-                    existing_line.with_context(skip_line_audit=True).write(vals_to_update)
-                active_line_ids.add(existing_line.id)
-            else:
-                # Chi tiết con mới được bổ sung vào cây CAD: tạo mới dòng định mức
-                legacy_line = legacy_lines_by_source.get(child_doc.id) or legacy_lines_by_code.get(child_doc.engineering_code)
-                line_vals = {
-                    "bom_id": bom.id,
-                    "product_id": child_prod.id,
-                    "product_qty": max(1, int(round(legacy_line.product_qty)))
-                    if legacy_line and legacy_line.product_qty > 0 else item["qty"],
-                    "source_id": child_doc.id,
-                    "type": "normal",
-                }
-                if legacy_line:
-                    line_vals.update(itemnum=legacy_line.itemnum, itemlbl=legacy_line.itemlbl, sequence=legacy_line.sequence)
-                if hasattr(BomLine, "uom_id"):
-                    line_vals["uom_id"] = child_prod.uom_id.id
-                new_line = BomLine.create(line_vals)
-                active_line_ids.add(new_line.id)
-
-        # Dọn dẹp các dòng BOM cũ không còn tồn tại trong cấu trúc CAD hiện tại (kèm cờ skip_line_audit chống spam log)
-        obsolete_lines = bom.bom_line_ids.filtered(lambda l: l.id not in active_line_ids)
-        if obsolete_lines:
-            obsolete_lines.with_context(skip_line_audit=True).unlink()
-
-        # 6. Ghi nhận Audit Trail vào Chatter của cả ir.attachment và mrp.bom
-        summary_msg = Markup(_(
-            "<p>"
-            "<strong>Đồng bộ thành công Định mức vật tư BOM từ bản vẽ CAD</strong><br/>"
-            "Mã BOM: <strong>%s</strong> (ID: %s)<br/>"
-            "Sản phẩm Cụm cha: <strong>[%s] %s</strong><br/>"
-            "Tổng số lượng linh kiện con: <strong>%s</strong> loại chi tiết "
-            "(Đã bảo toàn số lượng thực tế từ SolidWorks CAD / BOM)."
-            "</p>"
-        )) % (
-            bom.display_name or bom.code or str(bom.id),
-            bom.id,
-            parent_product.default_code or '',
-            parent_product.name,
-            len(components)
-        )
-        self.sudo().message_post(body=summary_msg)
-        bom.sudo().message_post(body=summary_msg)
-
-        # 7. Mở trực tiếp Form view của BOM vừa tạo
-        return {
-            "type": "ir.actions.act_window",
-            "name": _("Định mức vật tư (BOM)"),
-            "res_model": "mrp.bom",
-            "view_mode": "form",
-            "res_id": bom.id,
-            "target": "current",
-        }
+                "This assembly revision must be linked to exactly one component before creating its Manufacturing BoM."
+            ))
+        return products.action_create_manufacturing_bom()
 
     def action_view_linked_products(self):
         """Mở xem Form/Tree của sản phẩm (product.product) liên kết với tài liệu CAD này.
@@ -2726,16 +2538,11 @@ class IrAttachment(models.Model):
         return action
 
     def action_view_mrp_boms(self):
-        """Mở xem Định mức vật tư (mrp.bom) liên kết với tài liệu CAD này.
-        Nếu tài liệu là Cụm 3D có chi tiết con và chưa có BOM, tự động kích hoạt đồng bộ BOM.
-        """
+        """Open the BoMs related to this CAD document."""
         self.ensure_one()
         boms = self._get_related_boms()
         if not boms:
-            if self.document_type == "3d" and self.child_relation_ids.filtered(lambda r: r.link_kind != 'LyTree' and r.child_id and r.child_id.id != self.id):
-                return self.action_sync_cad_bom_to_mrp()
-            else:
-                raise UserError(_("Tài liệu '%s' hiện chưa có Định mức vật tư (BOM) nào được liên kết.") % (self.name or self.engineering_code))
+            raise UserError(_("Tài liệu '%s' hiện chưa có Định mức vật tư (BOM) nào được liên kết.") % (self.name or self.engineering_code))
 
         action = {
             "type": "ir.actions.act_window",

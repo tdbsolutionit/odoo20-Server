@@ -13,7 +13,10 @@
         'plm_web_3d',
         'plm_auto_engcode',
         'plm_automated_convertion',
-        'plm_client_customprocedure'
+        'plm_client_customprocedure',
+        'plm_engineering',
+        'plm_date_bom',
+        'purchase_stock',
     ],
     'assets': {
         'web.assets_backend': [
@@ -34,6 +37,7 @@
         'views/review_workflow_views.xml',
         'views/workflow_activity_views.xml',
         'views/eco_revision_views.xml',
+        'views/eco_impact_views.xml',
         'views/review_recovery_views.xml',
         'views/selective_review_views.xml',
         'views/component_form.xml',
