@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
     <record id="action_plm_engineering_folder" model="ir.actions.server">
-        <field name="name">Dự án</field>
+        <field name="name">Projects</field>
         <field name="path">plm-projects</field>
         <field name="model_id" ref="dms.model_dms_directory"/>
         <field name="group_ids" eval="[Command.set([ref('base.group_user')])]"/>
@@ -31,7 +31,7 @@ action['context'] = {
     </record>
 
     <menuitem id="menu_plm_projects"
-              name="Dự án"
+              name="Projects"
               parent="plm.plm_menu"
               action="action_plm_engineering_folder"
               sequence="13"

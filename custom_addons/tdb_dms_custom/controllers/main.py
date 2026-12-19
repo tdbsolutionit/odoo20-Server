@@ -35,37 +35,8 @@ _logger = logging.getLogger(__name__)
 class TdbDmsController(http.Controller):
     def _check_upload_permission(self, directory_id):
         """Check if current user is allowed to upload files into directory_id."""
-        user = request.env.user
-        if (
-            request.env.su
-            or request.env.is_superuser()
-            or user._is_superuser()
-            or user._is_admin()
-            or user.has_group("base.group_system")
-            or user.has_group("dms.group_dms_manager")
-        ):
-            return True
-        directory = request.env["dms.directory"].browse(directory_id)
-        if not directory.exists():
-            return False
-        if hasattr(directory, "_is_user_leader") and directory._is_user_leader(user):
-            return True
-        if directory.permission_create:
-            return True
-        # Check if user has perm_inclusive_create in access groups for this directory
-        cr = request.env.cr
-        cr.execute(
-            """
-            SELECT 1
-            FROM dms_directory_complete_groups_rel AS dir_group_rel
-            INNER JOIN dms_access_group AS dag ON dir_group_rel.gid = dag.id
-            INNER JOIN dms_access_group_users_rel AS users ON users.gid = dag.id
-            WHERE users.uid = %s AND dag.perm_inclusive_create = True AND dir_group_rel.aid = %s
-            LIMIT 1
-            """,
-            (request.env.uid, directory.id),
-        )
-        return bool(cr.fetchone())
+        directory = request.env["dms.directory"].browse(directory_id).exists()
+        return bool(directory and directory._can_upload_to_directory())
 
     @http.route("/web/binary/upload_dms_file", type="http", auth="user")
     def upload_dms_file(self, ufile, directory_id, callback=None):

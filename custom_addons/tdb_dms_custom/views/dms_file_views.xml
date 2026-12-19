@@ -93,14 +93,29 @@
         <field name="model">dms.file</field>
         <field name="inherit_id" ref="dms.view_dms_file_tree" />
         <field name="arch" type="xml">
+            <xpath expr="//list/field[@name='name']" position="attributes">
+                <attribute name="string">Name</attribute>
+            </xpath>
+            <xpath expr="//list/field[@name='write_date']" position="attributes">
+                <attribute name="string">Last Updated on</attribute>
+            </xpath>
+            <xpath expr="//list/field[@name='human_size']" position="attributes">
+                <attribute name="string">Size</attribute>
+            </xpath>
+            <xpath expr="//list/field[@name='mimetype']" position="attributes">
+                <attribute name="string">Type</attribute>
+            </xpath>
+            <xpath expr="//list/field[@name='tag_ids']" position="attributes">
+                <attribute name="string">Tags</attribute>
+            </xpath>
             <xpath expr="//field[@name='write_date']" position="after">
                 <field name="is_in_recycle_bin" column_invisible="True" />
                 <field name="can_download" column_invisible="True" />
                 <field name="can_manage_download" column_invisible="True" />
                 <field name="is_downloadable" column_invisible="True" />
-                <field name="deleted_uid" string="Người xóa" optional="show" widget="many2one_avatar_user" invisible="not is_in_recycle_bin" />
-                <field name="deleted_date" string="Thời gian xóa" optional="show" invisible="not is_in_recycle_bin" />
-                <field name="original_directory_id" string="Thư mục ban đầu" optional="show" invisible="not is_in_recycle_bin" />
+                <field name="deleted_uid" string="Deleted By" optional="show" widget="many2one_avatar_user" invisible="not is_in_recycle_bin" />
+                <field name="deleted_date" string="Deleted On" optional="show" invisible="not is_in_recycle_bin" />
+                <field name="original_directory_id" string="Original Folder" optional="show" invisible="not is_in_recycle_bin" />
             </xpath>
             <xpath expr="//list" position="inside">
                 <button

@@ -26,7 +26,7 @@
                         </span>
                     </div>
                     <t t-if="column.name === 'write_date'" t-esc="this.formatFolderWriteDate(folder)"/>
-                    <t t-if="column.name === 'mimetype'">Thư mục</t>
+                    <t t-if="column.name === 'mimetype'">Folder</t>
                     <div t-if="column.name !== 'name' and column_last and !this.trailingColumnCount" class="text-end">
                         <t t-call="tdb_dms_custom.FolderSettingsButton" folder="folder"/>
                     </div>
@@ -54,7 +54,7 @@
         <aside t-if="this.projectFolder" t-ref="this.panel"
                class="bg-view border-end overflow-auto flex-shrink-0 p-2"
                t-attf-style="width: {{this.panelWidth}}px; max-width: min(100%, max(144px, 50vw));"
-               aria-label="Cây thư mục dự án">
+               aria-label="Project folder tree">
             <ul class="list-unstyled mb-0">
                 <li t-foreach="this.visibleFolders" t-as="folder" t-key="folder.id" class="d-flex">
                     <span t-foreach="folder.ancestorLines" t-as="continues" t-key="continues_index"
@@ -72,7 +72,7 @@
                         <button t-if="folder.hasChildren" type="button"
                                 class="btn border-0 px-0 py-0 flex-shrink-0" style="width: 1.25rem;"
                                 t-att-aria-expanded="this.collapsed[folder.id] ? 'false' : 'true'"
-                                aria-label="Mở hoặc thu gọn nhánh" t-on-click="() => this.toggleBranch(folder)">
+                                aria-label="Expand or collapse branch" t-on-click="() => this.toggleBranch(folder)">
                             <i class="oi text-muted" t-att-data-icon="this.collapsed[folder.id] ? 'arrow_right' : 'arrow_drop_down'"
                                aria-hidden="true"/>
                         </button>
@@ -91,7 +91,7 @@
         <div t-if="this.projectFolder"
              class="o_search_panel_resize d-none d-md-block flex-shrink-0 bg-primary px-1 opacity-0 opacity-100-hover"
              style="touch-action: none;" role="separator" aria-orientation="vertical" tabindex="0"
-             aria-label="Đổi chiều rộng cây thư mục dự án" aria-valuemin="144"
+             aria-label="Resize project folder tree" aria-valuemin="144"
              t-att-aria-valuemax="this.maxPanelWidth"
              t-att-aria-valuenow="this.panelWidth"
              t-on-pointerdown="this.startPanelResize"
@@ -103,14 +103,14 @@
     </t>
     <t t-name="tdb_dms_custom.FolderSettingsButton">
         <button type="button" class="btn btn-light px-2 py-0 flex-shrink-0 fs-5 fw-bold"
-                title="Thông tin thư mục" aria-label="Thông tin thư mục"
+                title="Folder information" aria-label="Folder information"
                 t-on-click.stop="() => this.openFolderSettings(folder.id)">
             <span aria-hidden="true">⋯</span>
         </button>
     </t>
     <t t-name="tdb_dms_custom.FolderPath">
-            <nav t-if="this.ancestors.length" class="d-flex flex-wrap align-items-center mb-2" aria-label="Đường dẫn thư mục">
-                <button type="button" class="btn btn-link px-1" t-on-click="() => this.openFolder(false)">Tất cả</button>
+            <nav t-if="this.ancestors.length" class="d-flex flex-wrap align-items-center mb-2" aria-label="Folder path">
+                <button type="button" class="btn btn-link px-1" t-on-click="() => this.openFolder(false)">All</button>
                 <t t-foreach="this.ancestors" t-as="folder" t-key="folder.id">
                     <span aria-hidden="true">›</span>
                     <t t-if="folder_last">

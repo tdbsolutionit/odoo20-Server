@@ -1,6 +1,7 @@
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 from odoo.addons.plm_project.models.project_project import FOLDERS
+from odoo.tools import SQL
 
 MANAGER_GROUP = 'plm_project.group_plm_project_manager'
 
@@ -67,6 +68,21 @@ class IrAttachment(models.Model):
         ondelete='set null', copy=False, groups='base.group_system',
         help='Members of the PLM Project groups can read this CAD revision if they can read this folder.',
     )
+    has_cad_folder = fields.Boolean(compute="_compute_has_cad_folder", search="_search_has_cad_folder")
+
+    @api.depends("plm_dms_directory_id")
+    def _compute_has_cad_folder(self):
+        for document in self:
+            document.has_cad_folder = bool(document.sudo().plm_dms_directory_id)
+
+    @api.model
+    def _search_has_cad_folder(self, operator, value):
+        if operator not in ("in", "not in"):
+            return NotImplemented
+        return [("id", operator, SQL(
+            "(SELECT id FROM ir_attachment WHERE plm_dms_directory_id IS NOT NULL)",
+            to_flush=self._fields["plm_dms_directory_id"],
+        ))]
 
     @api.model_create_multi
     def create(self, vals_list):

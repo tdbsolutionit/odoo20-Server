@@ -4,11 +4,11 @@
         <field name="name">plm.cad.assignment.document.list</field>
         <field name="model">ir.attachment</field>
         <field name="arch" type="xml">
-            <list string="Tìm kiếm tài liệu CAD" create="0" edit="0" delete="0">
-                <field name="name" string="Tên tệp"/>
-                <field name="engineering_code" string="Mã kỹ thuật"/>
+            <list string="Find CAD Documents" create="0" edit="0" delete="0">
+                <field name="name" string="File Name"/>
+                <field name="engineering_code" string="Engineering Code"/>
                 <field name="engineering_revision" string="Revision"/>
-                <field name="engineering_state" string="Trạng thái"/>
+                <field name="engineering_state" string="State"/>
             </list>
         </field>
     </record>
@@ -16,11 +16,34 @@
         <field name="name">plm.cad.assignment.document.search</field>
         <field name="model">ir.attachment</field>
         <field name="arch" type="xml">
-            <search string="Tìm kiếm tài liệu CAD">
-                <field name="name" string="Tên tệp"/>
-                <field name="engineering_code" string="Mã kỹ thuật"/>
+            <search string="Find CAD Documents">
+                <field name="name" string="File Name"/>
+                <field name="engineering_code" string="Engineering Code"/>
                 <field name="engineering_revision" string="Revision"/>
-                <field name="engineering_state" string="Trạng thái"/>
+                <field name="engineering_state" string="State"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_cad_assignment_part_list" model="ir.ui.view">
+        <field name="name">plm.cad.assignment.part.list</field>
+        <field name="model">product.product</field>
+        <field name="arch" type="xml">
+            <list string="Engineering Parts" create="0" edit="0" delete="0">
+                <field name="name"/>
+                <field name="engineering_code"/>
+                <field name="engineering_revision"/>
+                <field name="engineering_state"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_cad_assignment_part_search" model="ir.ui.view">
+        <field name="name">plm.cad.assignment.part.search</field>
+        <field name="model">product.product</field>
+        <field name="arch" type="xml">
+            <search string="Engineering Parts">
+                <field name="name"/>
+                <field name="engineering_code"/>
+                <field name="engineering_revision"/>
             </search>
         </field>
     </record>
@@ -28,18 +51,23 @@
         <field name="name">plm.assign.directory.documents.form</field>
         <field name="model">plm.assign.directory.documents</field>
         <field name="arch" type="xml">
-            <form string="Gán tài liệu CAD">
+            <form string="Assign CAD Documents / Parts">
                 <group>
                     <field name="directory_id" readonly="1"/>
                     <field name="document_ids" widget="many2many_tags"
-                           domain="[('is_plm', '=', True), ('plm_dms_directory_id', '=', False)]"
+                           domain="[('is_plm', '=', True), ('res_field', '=', False), ('has_cad_folder', '=', False)]"
                            context="{'list_view_ref': 'plm_project_link.view_cad_assignment_document_list', 'search_view_ref': 'plm_project_link.view_cad_assignment_document_search', 'cad_assignment_label': True}"
                            options="{'no_create': True}"
-                           placeholder="Tìm tài liệu hoặc chọn Tìm kiếm thêm…"/>
+                           placeholder="Find a document or select Search More…"/>
+                    <field name="part_ids" widget="many2many_tags"
+                           domain="[('engineering_code', '!=', False)]"
+                           context="{'list_view_ref': 'plm_project_link.view_cad_assignment_part_list', 'search_view_ref': 'plm_project_link.view_cad_assignment_part_search'}"
+                           options="{'no_create': True}"
+                           placeholder="Find a part by name or engineering code…"/>
                 </group>
                 <footer>
-                    <button name="action_confirm" type="object" string="Gán tài liệu" class="btn-primary"/>
-                    <button string="Hủy" special="cancel"/>
+                    <button name="action_confirm" type="object" string="Assign" class="btn-primary"/>
+                    <button string="Cancel" special="cancel"/>
                 </footer>
             </form>
         </field>
@@ -51,8 +79,9 @@
         <field name="arch" type="xml">
             <xpath expr="//header" position="inside">
                 <field name="is_hidden" invisible="1"/>
-                <button name="action_assign_cad_documents" type="object" string="Gán tài liệu CAD"
-                        groups="base.group_system" invisible="not is_project_folder or is_hidden or is_recycle_bin"/>
+                <field name="can_assign_cad_documents" invisible="1"/>
+                <button name="action_assign_cad_documents" type="object" string="Assign CAD Documents / Parts"
+                        invisible="not is_project_folder or not can_assign_cad_documents"/>
             </xpath>
         </field>
     </record>
