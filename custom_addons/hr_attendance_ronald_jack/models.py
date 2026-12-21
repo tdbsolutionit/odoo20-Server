@@ -71,27 +71,38 @@ class Log(models.Model):
             raise UserError(
                 "Hãy cấu hình D2000_HOST, D2000_MAC và D2000_COMM_KEY trên máy chủ."
             )
-        device = ZK(host, port=4370, timeout=15, password=int(key), ommit_ping=True)
-        # Use one TCP session. The terminal may ignore a second connection.
-        device.helper.test_tcp = lambda: 0
+        # Never chain an SDK error into an RPC response or scheduled job log.
+        logs = None
+        problem = "Không đọc được D2000. Kiểm tra kết nối và cấu hình trên máy chủ."
         try:
+            device = ZK(
+                host,
+                port=4370,
+                timeout=15,
+                password=int(key),
+                ommit_ping=True,
+                verbose=False,
+            )
+            device.helper.test_tcp = lambda: 0
             c = device.connect()
             try:
                 if c.get_mac().upper() != mac:
-                    raise UserError("MAC khác D2000 đã đăng ký.")
-                rows = [
-                    (str(r.user_id), r.timestamp.isoformat(), r.status, r.punch)
-                    for r in c.get_attendance()
-                ]
-                if len(rows) != c.records or not rows:
-                    raise UserError("Dữ liệu trống hoặc chưa đủ, hãy thử lại.")
-                logs = list(prepare(rows))
+                    problem = "Thiết bị không khớp cấu hình đã đăng ký."
+                else:
+                    rows = [
+                        (str(r.user_id), r.timestamp.isoformat(), r.status, r.punch)
+                        for r in c.get_attendance()
+                    ]
+                    if len(rows) == c.records and rows:
+                        logs = list(prepare(rows))
+                    else:
+                        problem = "Dữ liệu trống hoặc chưa đủ, hãy thử lại."
             finally:
                 c.disconnect()
-        except UserError:
-            raise
-        except Exception as exc:
-            raise UserError("Không đọc được D2000: " + type(exc).__name__) from exc
+        except Exception:
+            logs = None
+        if logs is None:
+            raise UserError(problem)
         known = set(self.search([]).mapped("token"))
         new = [dict(r, company_id=company.id) for r in logs if r["token"] not in known]
         if new:

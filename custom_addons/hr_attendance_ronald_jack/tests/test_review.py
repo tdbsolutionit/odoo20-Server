@@ -83,3 +83,31 @@ class TestReview(TransactionCase):
         self.assertFalse(
             day.with_user(self.env.ref("base.public_user")).has_access("read")
         )
+
+    def test_sdk_failure_does_not_expose_configuration(self):
+        config = dict(
+            D2000_HOST="secret.invalid",
+            D2000_MAC="02:00:00:00:00:99",
+            D2000_COMM_KEY="123456",
+        )
+        error = RuntimeError(" ".join(config.values()))
+        for stage in ("constructor", "connect", "disconnect"):
+            with (
+                self.subTest(stage=stage),
+                patch.dict(os.environ, config),
+                patch("zk.ZK") as sdk,
+            ):
+                client = sdk.return_value
+                session = client.connect.return_value
+                if stage == "constructor":
+                    sdk.side_effect = error
+                elif stage == "connect":
+                    client.connect.side_effect = error
+                else:
+                    session.disconnect.side_effect = error
+                with self.assertRaises(UserError) as caught:
+                    self.env["tdb.d2000.log"].action_sync()
+                self.assertIsNone(caught.exception.__context__)
+                for value in config.values():
+                    self.assertNotIn(value, str(caught.exception))
+                self.assertFalse(sdk.call_args.kwargs["verbose"])

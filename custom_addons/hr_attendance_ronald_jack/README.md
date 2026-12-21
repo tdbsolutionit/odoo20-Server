@@ -20,3 +20,7 @@ Module cho một máy và một công ty. Quản trị viên tải lượt chấ
 - Ngày chưa kết thúc, ngày trước mốc sản xuất 13/05/2016 và ngày thiếu hai thời điểm khác nhau bị chặn. Tải lại sau nửa đêm để cập nhật. Lượt đến muộn sau duyệt chỉ tạo cảnh báo. Đối chiếu thủ công nếu cần sửa bảng công.
 - Tác vụ D2000 - Chỉ tải lượt gốc mặc định tắt. Chỉ bật trong Tác vụ theo lịch sau khi thử thành công. Kiểm tra công ty mặc định và quyền của người chạy. Tăng khoảng cách một phút nếu việc tải lại toàn bộ lịch sử tốn nhiều thời gian.
 - pyzk đọc danh sách người dùng trong bộ nhớ để giải mã lượt. Không tải mẫu vân tay, không xóa dữ liệu máy. Module lưu mã, thời điểm, trạng thái và liên kết phục vụ duyệt công.
+
+## Bảo mật cấu hình
+
+Cấp ba biến cho tài khoản dịch vụ Odoo ở máy chủ. Không ghi giá trị vào mã nguồn, tham số dòng lệnh, ảnh chụp hoặc tệp trong repo. Module không tự đọc tệp .env. Giữ chế độ verbose của SDK tắt. Chỉ dùng dữ liệu giả trong kiểm thử. Nếu khóa bị công khai, đổi khóa trên máy và cập nhật cấu hình dịch vụ trước khi đồng bộ lại.
