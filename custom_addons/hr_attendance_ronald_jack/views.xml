@@ -9,9 +9,12 @@
           <button name="action_sync" type="object" string="Tải lịch sử D2000" display="always" confirm="Tải lượt gốc cho công ty đang chọn? Không ghi bảng công." />
         </header>
         <field name="code" string="Mã trên máy" />
+        <field name="device_name"/>
+        <field name="employee_id"/>
+        <field name="linked" optional="show"/>
         <field name="local" string="Giờ Việt Nam" />
-        <field name="status" string="Status" />
-        <field name="punch" string="Punch" />
+        <field name="status" string="Mã xác thực (Status)" />
+        <field name="punch" string="Mã lượt (Punch)" />
       </list>
     </field>
   </record>
@@ -26,8 +29,16 @@
     <field name="model">tdb.d2000.mapping</field>
     <field name="arch" type="xml">
       <list create="0" delete="0" editable="bottom">
+        <header>
+          <button name="action_sync_users" type="object" string="Tải tên từ D2000" display="always" confirm="Cập nhật tên và mã từ máy cho công ty hiện tại? Không tạo nhân viên."/>
+          <button name="action_review" type="object" string="Xem lại và tạo nhân viên"/>
+        </header>
+        <field name="present" optional="show"/>
         <field name="code" string="Mã trên máy" />
-        <field name="employee_id" string="Nhân viên" />
+        <field name="device_name"/>
+        <field name="employee_id" string="Nhân viên Odoo" options="{'no_create': True}"/>
+        <field name="state" widget="badge" decoration-success="employee_id" decoration-warning="not employee_id"/>
+        <button name="action_review" type="object" string="Tạo nhân viên" invisible="employee_id or not present"/>
       </list>
     </field>
   </record>
@@ -45,6 +56,7 @@
         <field name="day" string="Ngày" />
         <field name="mapping_id" string="Mã trên máy" />
         <field name="employee_id" string="Nhân viên" />
+        <field name="device_name"/>
         <field name="first" string="Đầu ngày VN" />
         <field name="last" string="Cuối ngày VN" />
         <field name="total" string="Lượt" />
@@ -70,5 +82,25 @@
     <field name="interval_number">1</field>
     <field name="interval_type">minutes</field>
     <field name="active" eval="False" />
+  </record>
+  <record id="view_review" model="ir.ui.view">
+    <field name="name">tdb.d2000.review.form</field>
+    <field name="model">tdb.d2000.review</field>
+    <field name="arch" type="xml">
+      <form string="Xác nhận hồ sơ nhân viên">
+        <p>Kiểm tra đúng người và sửa họ tên trước khi tạo. Nếu đã có hồ sơ, hãy hủy và chọn nhân viên hiện có trong cột Nhân viên Odoo.</p>
+        <field name="line_ids" nolabel="1">
+          <list editable="bottom" create="0" delete="0">
+            <field name="mapping_id"/>
+            <field name="snapshot"/>
+            <field name="name" required="1"/>
+          </list>
+        </field>
+        <footer>
+          <button string="Xác nhận tạo và liên kết" type="object" name="action_confirm" class="btn-primary"/>
+          <button string="Hủy" special="cancel"/>
+        </footer>
+      </form>
+    </field>
   </record>
 </odoo>
