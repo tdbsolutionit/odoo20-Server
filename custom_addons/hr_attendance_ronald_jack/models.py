@@ -1,7 +1,7 @@
 import os
 from datetime import datetime
 
-from odoo import api, fields, models
+from odoo import fields, models
 from odoo.exceptions import UserError
 
 from .logic import OFFSET, prepare, summarize
@@ -56,7 +56,6 @@ class Log(models.Model):
     company_id = fields.Many2one("res.company", required=True)
     _token_unique = models.Constraint("UNIQUE(token)", "Trùng lượt.")
 
-    @api.model
     def action_sync(self):
         lock(self.env)
         from zk import ZK
