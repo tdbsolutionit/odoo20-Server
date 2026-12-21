@@ -73,3 +73,11 @@ addons/dms_backup/
 
 
 config/odoo.conf
+
+# Local device settings and attendance exports
+.env
+.env.*
+d2000.local.*
+/custom_addons/hr_attendance_ronald_jack/*.sqlite*
+/custom_addons/hr_attendance_ronald_jack/raw_log.csv
+/custom_addons/hr_attendance_ronald_jack/daily_review.csv

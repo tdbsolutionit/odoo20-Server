@@ -1,0 +1,7 @@
+id,name,model_id,group_id/id,operation,domain
+access_day,D2000 day,tdb.d2000.day,base.group_system,r,
+company_day,D2000 company day,tdb.d2000.day,,crud,"[('company_id','in',company_ids)]"
+access_log,D2000 log,tdb.d2000.log,base.group_system,r,
+company_log,D2000 company log,tdb.d2000.log,,crud,"[('company_id','in',company_ids)]"
+access_mapping,D2000 mapping,tdb.d2000.mapping,base.group_system,ru,
+company_mapping,D2000 company mapping,tdb.d2000.mapping,,crud,"[('company_id','in',company_ids)]"
