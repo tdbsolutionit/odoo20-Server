@@ -93,11 +93,11 @@ class TestReview(TransactionCase):
         )
 
     def test_sdk_failure_does_not_expose_configuration(self):
-        config = dict(
-            D2000_HOST="secret.invalid",
-            D2000_MAC="02:00:00:00:00:99",
-            D2000_COMM_KEY="123456",
-        )
+        config = {
+            "D2000_HOST": "secret.invalid",
+            "D2000_MAC": "02:00:00:00:00:99",
+            "D2000_COMM_KEY": "123456",
+        }
         error = RuntimeError(" ".join(config.values()))
         for stage in ("constructor", "connect", "disconnect"):
             with (
@@ -127,3 +127,84 @@ class TestReview(TransactionCase):
         self.assertFalse(logs.has_access("write"))
         self.sync(8, 17)
         self.assertEqual(logs.search_count([]), 2)
+
+    def roster(self, people):
+        admin = self.env.ref("base.user_admin")
+        mapping = self.env["tdb.d2000.mapping"].with_user(admin)
+        mac = "02:00:00:00:00:01"
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "D2000_HOST": "device.invalid",
+                    "D2000_MAC": mac,
+                    "D2000_COMM_KEY": "123",
+                },
+            ),
+            patch("zk.ZK") as sdk,
+        ):
+            c = sdk.return_value.connect.return_value
+            c.get_mac.return_value = mac
+            c.users = len(people)
+            c.get_users.return_value = [
+                SimpleNamespace(user_id=k, name=v) for k, v in people
+            ]
+            call_kw(mapping, "action_sync_users", [[]], {})
+            c.get_attendance.assert_not_called()
+            c.disconnect.assert_called_once()
+        return mapping.search([], order="code")
+
+    def review(self, links):
+        action = call_kw(links, "action_review", [links.ids], {})
+        return links.env[action["res_model"]].browse(action["res_id"])
+
+    def test_roster_review(self):
+        day = self.sync(8, 17)
+        data = [("01", "TestDeltaOne"), ("02", "NN-02")]
+        links = self.roster(data)
+        self.assertEqual(len(links), 2)
+        self.assertFalse(links.employee_id)
+        self.assertEqual(day.device_name, "TestDeltaOne")
+        wizard = self.review(links)
+        with self.assertRaises(UserError):
+            wizard.action_confirm()
+        self.assertFalse(links.employee_id)
+        wizard.line_ids[1].name = "Test Delta Two"
+        wizard.action_confirm()
+        self.assertEqual(len(links.employee_id), 2)
+        self.assertEqual(day.employee_id.name, "TestDeltaOne")
+        logs = self.env["tdb.d2000.log"].search([])
+        self.assertEqual(logs.employee_id, day.employee_id)
+        self.assertFalse(day.attendance_id)
+        with self.assertRaises(UserError):
+            wizard.action_confirm()
+        old = links.employee_id.ids
+        updated = self.roster([("01", "UpdatedAlias")])
+        self.assertEqual(updated.employee_id.ids, old)
+        self.assertFalse(updated[1].present)
+        self.assertEqual(day.employee_id.name, "TestDeltaOne")
+
+    def test_duplicate_and_stale(self):
+        links = self.roster([("05", "Test Example"), ("06", "testexample")])
+        with self.assertRaises(UserError):
+            self.review(links).action_confirm()
+        wizard = self.review(links[0])
+        self.roster([("05", "TestExampleNew"), ("06", "testexample")])
+        with self.assertRaises(UserError):
+            wizard.action_confirm()
+        archived = self.env["hr.employee"].create({"name": "Test Example"})
+        archived.active = False
+        with self.assertRaises(UserError):
+            self.review(links[1]).action_confirm()
+        self.review(links[0]).action_confirm()
+        self.assertTrue(links[0].employee_id)
+        self.assertFalse(links[1].employee_id)
+
+    def test_incomplete_roster_and_access(self):
+        links = self.roster([("01", "Example A"), ("02", "Example B")])
+        with self.assertRaises(UserError):
+            self.roster([("01", "Example A"), ("01", "Example C")])
+        self.assertEqual(links.mapped("present"), [True, True])
+        with self.assertRaises(UserError):
+            links.with_user(self.env.ref("base.public_user")).action_sync_users()
+        self.assertFalse(links.employee_id)

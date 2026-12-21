@@ -1,10 +1,16 @@
 import os
+import unicodedata
 from datetime import datetime
 
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from .logic import OFFSET, prepare, summarize
+
+
+def normalized(name):
+    text = unicodedata.normalize("NFKD", (name or "").casefold().replace("đ", "d"))
+    return "".join(ch for ch in text if ch.isalnum())
 
 
 def today():
@@ -32,6 +38,72 @@ class Mapping(models.Model):
         "UNIQUE(employee_id)", "Nhân viên đã liên kết với mã khác."
     )
 
+    device_name = fields.Char(readonly=True, string="Tên trên máy")
+    present = fields.Boolean(readonly=True, string="Có trên máy")
+    state = fields.Selection(
+        [("linked", "Đã liên kết"), ("pending", "Chưa liên kết")],
+        compute="_compute_state",
+        string="Trạng thái",
+    )
+
+    @api.depends("employee_id")
+    def _compute_state(self):
+        for row in self:
+            row.state = "linked" if row.employee_id else "pending"
+
+    def action_sync_users(self):
+        lock(self.env)
+        company = self.env.company
+        names = self.env["tdb.d2000.log"]._read_device(users_only=True)
+        current = {m.code: m for m in self.search([])}
+        for code, name in names.items():
+            link = current.get(code)
+            vals = {"device_name": name, "present": True}
+            if not link:
+                self.sudo().create(dict(vals, code=code, company_id=company.id))
+            elif not link.present or (link.device_name or "") != name:
+                super(Mapping, link.sudo()).write(vals)
+        for code, link in current.items():
+            if link.present and code not in names:
+                super(Mapping, link.sudo()).write({"present": False})
+        return {"type": "ir.actions.client", "tag": "reload"}
+
+    def _check_candidates(self):
+        lock(self.env)
+        self.check_access("write")
+        if not self or any(
+            m.company_id != self.env.company or m.employee_id or not m.present
+            for m in self
+        ):
+            raise UserError(
+                "Chỉ chọn mã chưa liên kết, còn trên máy và thuộc công ty hiện tại."
+            )
+
+    def action_review(self):
+        self._check_candidates()
+        wizard = self.env["tdb.d2000.review"].create(
+            {
+                "line_ids": [
+                    fields.Command.create(
+                        {
+                            "mapping_id": m.id,
+                            "snapshot": m.device_name,
+                            "name": m.device_name,
+                        }
+                    )
+                    for m in self
+                ]
+            }
+        )
+        return {
+            "type": "ir.actions.act_window",
+            "name": "Xác nhận hồ sơ nhân viên",
+            "res_model": wizard._name,
+            "res_id": wizard.id,
+            "view_mode": "form",
+            "target": "new",
+        }
+
     def write(self, vals):
         lock(self.env)
         if set(vals) - {"employee_id"}:
@@ -56,12 +128,33 @@ class Log(models.Model):
     company_id = fields.Many2one("res.company", required=True)
     _token_unique = models.Constraint("UNIQUE(token)", "Trùng lượt.")
 
-    def action_sync(self):
+    device_name = fields.Char(compute="_compute_link", string="Tên trên máy")
+    employee_id = fields.Many2one(
+        "hr.employee", compute="_compute_link", string="Nhân viên Odoo"
+    )
+    linked = fields.Boolean(compute="_compute_link", string="Đã liên kết")
+
+    @api.depends("code", "company_id")
+    def _compute_link(self):
+        entries = self.env["tdb.d2000.mapping"].search(
+            [("code", "in", self.mapped("code"))]
+        )
+        lookup = {(m.company_id.id, m.code): m for m in entries}
+        for row in self:
+            link = lookup.get((row.company_id.id, row.code))
+            row.device_name = link.device_name if link else False
+            row.employee_id = link.employee_id if link else False
+            row.linked = bool(row.employee_id)
+
+    def _read_device(self, users_only=False):
         lock(self.env)
         from zk import ZK
 
         company = self.env.company
-        if self.sudo().search_count([("company_id", "!=", company.id)]):
+        if any(
+            self.env[model].sudo().search_count([("company_id", "!=", company.id)])
+            for model in ("tdb.d2000.log", "tdb.d2000.mapping")
+        ):
             raise UserError("Hãy chọn công ty đã dùng trong lần tải đầu.")
         host = os.environ.get("D2000_HOST", "").strip()
         mac = os.environ.get("D2000_MAC", "").strip().upper()
@@ -87,6 +180,19 @@ class Log(models.Model):
             try:
                 if c.get_mac().upper() != mac:
                     problem = "Thiết bị không khớp cấu hình đã đăng ký."
+                elif users_only:
+                    users = c.get_users()
+                    roster = {
+                        str(u.user_id).strip(): (u.name or "").strip() for u in users
+                    }
+                    if (
+                        len(roster) == len(users) == c.users
+                        and roster
+                        and "" not in roster
+                    ):
+                        logs = roster
+                    else:
+                        problem = "Danh sách trống, thiếu hoặc trùng mã. Không thay đổi dữ liệu."
                 else:
                     rows = [
                         (str(r.user_id), r.timestamp.isoformat(), r.status, r.punch)
@@ -98,10 +204,15 @@ class Log(models.Model):
                         problem = "Dữ liệu trống hoặc chưa đủ, hãy thử lại."
             finally:
                 c.disconnect()
-        except Exception:
+        except Exception:  # noqa: BLE001 - Never expose SDK exceptions with device credentials.
             logs = None
         if logs is None:
             raise UserError(problem)
+        return logs
+
+    def action_sync(self):
+        logs = self._read_device()
+        company = self.env.company
         known = set(self.search([]).mapped("token"))
         new = [dict(r, company_id=company.id) for r in logs if r["token"] not in known]
         if new:
@@ -135,6 +246,7 @@ class Day(models.Model):
     )
     company_id = fields.Many2one(related="mapping_id.company_id", store=True)
     employee_id = fields.Many2one(related="mapping_id.employee_id")
+    device_name = fields.Char(related="mapping_id.device_name", string="Tên trên máy")
     day = fields.Date(required=True)
     first = fields.Char(required=True)
     last = fields.Char()
@@ -173,3 +285,60 @@ class Day(models.Model):
         att = A.create({"employee_id": emp.id, "check_in": start, "check_out": end})
         self.sudo().write({"attendance_id": att.id})
         return {"type": "ir.actions.client", "tag": "reload"}
+
+
+class Review(models.TransientModel):
+    _name = "tdb.d2000.review"
+    _description = "Xem lại danh sách tạo nhân viên"
+
+    line_ids = fields.One2many("tdb.d2000.review.line", "review_id", string="Nhân viên")
+
+    def action_confirm(self):
+        self.ensure_one()
+        self.check_access("write")
+        lines = self.line_ids
+        links = lines.mapping_id
+        links._check_candidates()
+        if len(links) != len(lines):
+            raise UserError("Mã máy bị trùng. Mở lại danh sách.")
+        Employee = self.env["hr.employee"]
+        names = {
+            normalized(e.name)
+            for e in Employee.sudo()
+            .with_context(active_test=False)
+            .search([("company_id", "=", self.env.company.id)])
+        }
+        pending = []
+        for line in lines:
+            if line.snapshot != line.mapping_id.device_name:
+                raise UserError("Tên trên máy đã đổi. Hãy xem lại danh sách.")
+            name = " ".join((line.name or "").split())
+            key = normalized(name)
+            if (
+                not key
+                or name.isdigit()
+                or key == normalized("NN-" + line.mapping_id.code)
+            ):
+                raise UserError(f"Nhập họ tên thật cho mã {line.mapping_id.code}.")
+            if key in names:
+                raise UserError(
+                    f"Tên ở mã {line.mapping_id.code} bị trùng. Kiểm tra cả hồ sơ lưu trữ hoặc liên kết nhân viên có sẵn."
+                )
+            names.add(key)
+            pending.append({"name": name, "company_id": self.env.company.id})
+        employees = Employee.create(pending)
+        for line, emp in zip(lines, employees):
+            line.mapping_id.employee_id = emp
+        return {"type": "ir.actions.client", "tag": "reload"}
+
+
+class ReviewLine(models.TransientModel):
+    _name = "tdb.d2000.review.line"
+    _description = "Tên nhân viên cần xác nhận"
+
+    review_id = fields.Many2one("tdb.d2000.review", required=True, ondelete="cascade")
+    mapping_id = fields.Many2one(
+        "tdb.d2000.mapping", required=True, readonly=True, string="Mã trên máy"
+    )
+    snapshot = fields.Char(readonly=True, string="Tên trên máy")
+    name = fields.Char(string="Họ tên trên Odoo")

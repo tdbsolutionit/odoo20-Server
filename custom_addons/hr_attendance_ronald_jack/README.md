@@ -24,3 +24,12 @@ Module cho một máy và một công ty. Quản trị viên tải lượt chấ
 ## Bảo mật cấu hình
 
 Cấp ba biến cho tài khoản dịch vụ Odoo ở máy chủ. Không ghi giá trị vào mã nguồn, tham số dòng lệnh, ảnh chụp hoặc tệp trong repo. Module không tự đọc tệp .env. Giữ chế độ verbose của SDK tắt. Chỉ dùng dữ liệu giả trong kiểm thử. Nếu khóa bị công khai, đổi khóa trên máy và cập nhật cấu hình dịch vụ trước khi đồng bộ lại.
+
+## Xem lại hồ sơ từ D2000 (20.0.1.1.0)
+
+Khi nâng cấp, sao lưu cơ sở dữ liệu và filestore, sau đó nâng cấp riêng module. Trong Chấm công D2000 → Liên kết nhân viên, bấm **Tải tên từ D2000**. Lần tải này lưu mã và tên hiển thị của mọi người dùng trên máy, kể cả người chưa có lượt chấm. Mã đã biến mất khỏi danh sách vẫn giữ lịch sử và liên kết. Lịch tải lượt gốc hoạt động độc lập. Tải lại danh sách sau khi đổi tên hoặc thêm người trên máy.
+
+- Với nhân viên đã có hồ sơ, chọn ở cột Nhân viên Odoo và lưu. Việc đổi tên trên máy không đổi tên trong hồ sơ.
+- Với người mới, chọn Tạo nhân viên trên một dòng hoặc chọn nhiều dòng chưa liên kết rồi bấm Xem lại và tạo nhân viên. Sửa tên viết tắt thành họ tên đúng, loại tài khoản thử nghiệm khỏi lựa chọn. Bấm Hủy để quay lại hoặc Xác nhận tạo và liên kết để tạo hồ sơ. Cần quyền tạo nhân viên. Không tạo tài khoản đăng nhập hay tự duyệt công.
+- Trùng tên sau khi bỏ dấu, khoảng trắng và khác biệt hoa thường sẽ chặn cả lô, kể cả khi hồ sơ cũ đã lưu trữ. Nếu hai người thực sự trùng tên, tạo hồ sơ riêng trong Nhân viên rồi liên kết thủ công. Tên viết tắt khác họ tên đầy đủ vẫn cần đối chiếu bằng tay.
+- Tên trên máy trong Lượt gốc và Duyệt bảng công là tên gần nhất đã tải cho mã đó. Nếu mã từng được dùng cho người khác, cần kiểm tra lịch sử trước khi duyệt.
