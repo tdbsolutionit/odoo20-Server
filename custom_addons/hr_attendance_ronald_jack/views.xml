@@ -1,0 +1,73 @@
+<odoo>
+  <menuitem id="root" name="Chấm công D2000" groups="base.group_system" />
+  <record id="view_log" model="ir.ui.view">
+    <field name="name">tdb.d2000.log.list</field>
+    <field name="model">tdb.d2000.log</field>
+    <field name="arch" type="xml">
+      <list create="0" delete="0" edit="0">
+        <header>
+          <button name="action_sync" type="object" string="Tải lịch sử D2000" display="always" confirm="Tải lượt gốc cho công ty đang chọn? Không ghi bảng công." />
+        </header>
+        <field name="code" string="Mã trên máy" />
+        <field name="local" string="Giờ Việt Nam" />
+        <field name="status" string="Status" />
+        <field name="punch" string="Punch" />
+      </list>
+    </field>
+  </record>
+  <record id="act_log" model="ir.actions.act_window">
+    <field name="name">Lượt gốc</field>
+    <field name="res_model">tdb.d2000.log</field>
+    <field name="view_mode">list</field>
+  </record>
+  <menuitem id="menu_log" parent="root" name="Lượt gốc" action="act_log" />
+  <record id="view_mapping" model="ir.ui.view">
+    <field name="name">tdb.d2000.mapping.list</field>
+    <field name="model">tdb.d2000.mapping</field>
+    <field name="arch" type="xml">
+      <list create="0" delete="0" editable="bottom">
+        <field name="code" string="Mã trên máy" />
+        <field name="employee_id" string="Nhân viên" />
+      </list>
+    </field>
+  </record>
+  <record id="act_mapping" model="ir.actions.act_window">
+    <field name="name">Liên kết nhân viên</field>
+    <field name="res_model">tdb.d2000.mapping</field>
+    <field name="view_mode">list</field>
+  </record>
+  <menuitem id="menu_mapping" parent="root" name="Liên kết nhân viên" action="act_mapping" />
+  <record id="view_day" model="ir.ui.view">
+    <field name="name">tdb.d2000.day.list</field>
+    <field name="model">tdb.d2000.day</field>
+    <field name="arch" type="xml">
+      <list create="0" delete="0" edit="0">
+        <field name="day" string="Ngày" />
+        <field name="mapping_id" string="Mã trên máy" />
+        <field name="employee_id" string="Nhân viên" />
+        <field name="first" string="Đầu ngày VN" />
+        <field name="last" string="Cuối ngày VN" />
+        <field name="total" string="Lượt" />
+        <field name="issue" string="Cần kiểm tra" />
+        <field name="attendance_id" string="Công đã ghi" />
+        <button type="object" name="action_approve" string="Duyệt và ghi công" invisible="issue or attendance_id or not employee_id" confirm="Ghi lượt đầu và cuối vào Odoo cho ngày này? Không tự trừ giờ nghỉ." />
+      </list>
+    </field>
+  </record>
+  <record id="act_day" model="ir.actions.act_window">
+    <field name="name">Duyệt bảng công</field>
+    <field name="res_model">tdb.d2000.day</field>
+    <field name="view_mode">list</field>
+  </record>
+  <menuitem id="menu_day" parent="root" name="Duyệt bảng công" action="act_day" />
+  <record id="cron_read" model="ir.cron">
+    <field name="name">D2000 - Chỉ tải lượt gốc</field>
+    <field name="model_id" ref="model_tdb_d2000_log" />
+    <field name="state">code</field>
+    <field name="code">model.action_sync()</field>
+    <field name="user_id" ref="base.user_admin" />
+    <field name="interval_number">1</field>
+    <field name="interval_type">minutes</field>
+    <field name="active" eval="False" />
+  </record>
+</odoo>
