@@ -41,6 +41,7 @@
         'views/review_recovery_views.xml',
         'views/selective_review_views.xml',
         'views/component_form.xml',
+        'views/purchasing_bom.xml',
     ],
     'installable': True,
     'application': False,

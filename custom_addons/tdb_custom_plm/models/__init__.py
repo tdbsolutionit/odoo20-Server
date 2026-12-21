@@ -8,3 +8,4 @@ from . import selective_review
 from . import eco_revision
 from . import eco_impact
 from . import plm_view_translations
+from . import purchasing_bom

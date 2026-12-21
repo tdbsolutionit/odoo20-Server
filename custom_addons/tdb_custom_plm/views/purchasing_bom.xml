@@ -1,0 +1,70 @@
+<odoo>
+    <record id="access_purchasing_bom" model="ir.access">
+        <field name="name">Purchasing BoM report</field>
+        <field name="model_id" ref="model_tdb_purchasing_bom"/>
+        <field name="group_id" ref="purchase.group_purchase_user"/>
+        <field name="operation">crud</field>
+    </record>
+    <record id="access_purchasing_bom_line" model="ir.access">
+        <field name="name">Purchasing BoM results</field>
+        <field name="model_id" ref="model_tdb_purchasing_bom_line"/>
+        <field name="group_id" ref="purchase.group_purchase_user"/>
+        <field name="operation">cr</field>
+    </record>
+    <record id="purchasing_bom_button" model="ir.ui.view">
+        <field name="name">mrp.bom.purchasing</field>
+        <field name="model">mrp.bom</field>
+        <field name="inherit_id" ref="mrp.mrp_bom_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_purchasing_bom" type="object" class="oe_stat_button"
+                        groups="purchase.group_purchase_user" icon="shopping_cart"
+                        string="Purchasing BoM" invisible="type != 'normal' or not active"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="purchasing_bom_form" model="ir.ui.view">
+        <field name="name">tdb.purchasing.bom.form</field>
+        <field name="model">tdb.purchasing.bom</field>
+        <field name="arch" type="xml">
+            <form>
+                <group>
+                    <field name="bom_id" string="Manufacturing BoM" force_save="1"/>
+                    <field name="template_id" invisible="1"/>
+                    <field name="product_id" string="Variant" domain="[('product_tmpl_id', '=', template_id)]" options="{'no_create': True}"/>
+                    <field name="quantity" string="Production quantity"/>
+                    <field name="uom_id" string="Output unit"/>
+                </group>
+                <p>Gross purchase quantities include supplier minimums. Check stock and incoming orders before buying. Review flagged rows separately.</p>
+                <footer>
+                    <button name="action_view" string="View requirements" class="btn-primary" type="object"/>
+                    <button special="cancel" string="Cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="purchasing_bom_list" model="ir.ui.view">
+        <field name="name">tdb.purchasing.bom.line.list</field>
+        <field name="model">tdb.purchasing.bom.line</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0" import="0" decoration-warning="review">
+                <field name="bom_id" string="Manufacturing BoM" optional="hide"/>
+                <field name="bom_revision" string="BoM revision" optional="hide"/>
+                <field name="output_qty" string="Production quantity" optional="hide"/>
+                <field name="output_uom_id" string="Output unit" optional="hide"/>
+                <field name="code" string="Engineering code"/>
+                <field name="product_id" string="Component"/>
+                <field name="revision" string="Revision"/>
+                <field name="required_qty" string="Required"/>
+                <field name="uom_id" string="Unit"/>
+                <field name="supplier_id" string="Supplier"/>
+                <field name="supplier_code" string="Supplier code"/>
+                <field name="minimum_qty" string="Minimum"/>
+                <field name="purchase_qty" string="Gross purchase qty" invisible="review"/>
+                <field name="purchase_uom_id" string="Purchase unit"/>
+                <field name="lead_days" string="Lead time (days)"/>
+                <field name="review" string="Review"/>
+            </list>
+        </field>
+    </record>
+</odoo>

@@ -393,6 +393,7 @@ msgid "Assignee"
 msgstr "Người được giao"
 
 #. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_form
 #: model_terms:ir.ui.view,arch_db:tdb_custom_plm.view_reject_wizard
 #: model_terms:ir.ui.view,arch_db:tdb_custom_plm.view_task_wizard
 msgid "Cancel"
@@ -471,6 +472,7 @@ msgid "Completed or canceled ECO activities are read-only."
 msgstr "Hoạt động ECO đã hoàn tất hoặc đã hủy chỉ có thể xem."
 
 #. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
 #: model:ir.model.fields.selection,name:tdb_custom_plm.selection__tdb_plm_reject_wizard__target_model__product_template
 #: model:ir.model.fields.selection,name:tdb_custom_plm.selection__tdb_plm_task_wizard__target_model__product_template
 msgid "Component"
@@ -1196,6 +1198,7 @@ msgstr ""
 " đã ban hành giữ nguyên trạng thái."
 
 #. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
 #: model:ir.model.fields.selection,name:tdb_custom_plm.selection__ir_attachment__engineering_state__confirmed
 #: model:ir.model.fields.selection,name:tdb_custom_plm.selection__product_template__engineering_state__confirmed
 #: model:ir.model.fields.selection,name:tdb_custom_plm.selection__revision_plm_mixin__engineering_state__confirmed
@@ -1876,3 +1879,138 @@ msgstr "BoM đã chọn hoặc phiên bản thay thế đã thay đổi. Hãy c�
 #: code:addons/tdb_custom_plm/models/eco_impact.py:0
 msgid "Apply or clear the selected BoMs before completing the ECO."
 msgstr "Áp dụng hoặc bỏ chọn các BoM đã chọn trước khi hoàn tất ECO."
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_button
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+msgid "Purchasing BoM"
+msgstr "Định mức mua hàng"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_form
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Manufacturing BoM"
+msgstr "Định mức sản xuất"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_form
+msgid "Variant"
+msgstr "Biến thể"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_form
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Production quantity"
+msgstr "Số lượng sản xuất"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_form
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Output unit"
+msgstr "Đơn vị thành phẩm"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_form
+msgid "Gross purchase quantities include supplier minimums. Check stock and incoming orders before buying. Review flagged rows separately."
+msgstr "Lượng mua dự kiến đã tính mức tối thiểu của nhà cung cấp. Kiểm tra tồn kho, hàng đang về và các dòng cần xem xét trước khi mua."
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_form
+msgid "View requirements"
+msgstr "Xem nhu cầu"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "BoM revision"
+msgstr "Phiên bản định mức"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Engineering code"
+msgstr "Mã kỹ thuật"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Revision"
+msgstr "Phiên bản"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Required"
+msgstr "Nhu cầu"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Unit"
+msgstr "Đơn vị"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Supplier"
+msgstr "Nhà cung cấp"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Supplier code"
+msgstr "Mã nhà cung cấp"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Minimum"
+msgstr "Tối thiểu"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Gross purchase qty"
+msgstr "Lượng mua dự kiến"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Purchase unit"
+msgstr "Đơn vị mua"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.purchasing_bom_list
+msgid "Lead time (days)"
+msgstr "Giao hàng (ngày)"
+
+#. module: tdb_custom_plm
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+msgid "Circular BoM reference at %s."
+msgstr "Định mức có tham chiếu vòng tại %s."
+
+#. module: tdb_custom_plm
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+msgid "Choose Buy or Manufacture"
+msgstr "Chọn mua hoặc sản xuất"
+
+#. module: tdb_custom_plm
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+msgid "Missing manufacturing BoM"
+msgstr "Thiếu định mức sản xuất"
+
+#. module: tdb_custom_plm
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+msgid "Confirm sourcing"
+msgstr "Xác nhận nguồn cung"
+
+#. module: tdb_custom_plm
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+msgid "Missing supplier"
+msgstr "Thiếu nhà cung cấp"
+
+#. module: tdb_custom_plm
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+msgid "Select an active Manufacturing BoM and a positive quantity."
+msgstr "Chọn định mức sản xuất đang hoạt động và số lượng lớn hơn 0."
+
+#. module: tdb_custom_plm
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+msgid "Select a variant covered by this BoM."
+msgstr "Chọn biến thể thuộc định mức này."
+
+#. module: tdb_custom_plm
+#: code:addons/tdb_custom_plm/models/purchasing_bom.py:0
+msgid "No components for this variant."
+msgstr "Biến thể này chưa có linh kiện."
