@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-inherit="mrp.BomOverviewTable" t-inherit-mode="extension">
+        <xpath expr="//table[hasclass('o_mrp_bom_expandable')]/thead/tr/th[hasclass('text-nowrap')]" position="replace">
+            <th class="text-end text-nowrap"
+                title="This is the cost based on the BoM of the product. It is computed by summing the costs of the components and operations needed to build the product.">Total Cost</th>
+        </xpath>
+    </t>
+    <t t-inherit="html_editor.FontFamilySelector" t-inherit-mode="extension">
+        <xpath expr="//span[@t-out='this.props.currentFontFamily.displayName']" position="replace">
+            <span class="px-1" t-if="this.props.currentFontFamily.displayName === 'Default font'">Default font</span>
+            <span class="px-1" t-else="" t-out="this.props.currentFontFamily.displayName"/>
+        </xpath>
+        <xpath expr="//t[@t-out='item.name']" position="replace">
+            <t t-if="item.fontFamily === false">Default system font</t>
+            <t t-else="" t-out="item.name"/>
+        </xpath>
+    </t>
+</templates>

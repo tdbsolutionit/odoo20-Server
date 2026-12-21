@@ -1,17 +1,21 @@
 {
     'name': 'PLM Project Link',
-    'version': '20.0.1.1.0',
+    'version': '20.0.1.2.0',
     'summary': 'Gán tài liệu và part PLM vào 5 thư mục của dự án',
     'author': 'TDB',
     'license': 'LGPL-3',
-    'depends': ['plm', 'plm_project', 'dms'],
+    'depends': ['plm_project', 'tdb_plm_custom', 'tdb_dms_custom'],
+    'uninstall_hook': 'uninstall_hook',
     'data': [
         'security/ir.access.csv',
+        'security/project_cad_access.xml',
         'views/assign_wizard_views.xml',
+        'views/assign_directory_documents_views.xml',
         'views/project_views.xml',
         'views/attachment_views.xml',
         'views/menu.xml',
         'views/project_folder_settings.xml',
+        'views/cad_revision_tags.xml',
     ],
     'installable': True,
 }

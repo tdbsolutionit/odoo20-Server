@@ -507,3 +507,46 @@ class TestReviewWorkflow(TransactionCase):
         self.assertNotIn('product.template', [group['model'] for group in groups])
         other_groups = self.env['res.users'].with_user(self.engineer2)._get_activity_groups()
         self.assertFalse(any(group.get('tdb_plm_action_id') for group in other_groups))
+
+    def test_date_bom_uses_latest_released_revision(self):
+        Product = self.env['product.product']
+        Bom = self.env['mrp.bom']
+        DateBom = self.env['plm.temporary_date_compute']
+        code = 'DATE-BOM-COMPONENT'
+        original = Product.create({'name': code, 'engineering_code': code})
+        original.product_tmpl_id.with_user(self.admin).engineering_state = 'released'
+        released = Product.create({'name': code, 'engineering_code': code, 'engineering_revision': 1})
+        released.product_tmpl_id.with_user(self.admin).engineering_state = 'released'
+        draft = Product.create({'name': code, 'engineering_code': code, 'engineering_revision': 2})
+        # Exercise the selection against historical data where a lower revision
+        # is still Released alongside a newer Draft.
+        released.product_tmpl_id._tdb_internal_write({'engineering_state': 'released'})
+        self.assertEqual(original.engineering_state, 'obsoleted')
+        self.assertEqual(draft.engineering_state, 'draft')
+
+        for mode in ('update', 'new_bom'):
+            with self.subTest(mode=mode):
+                code = 'DATE-BOM-' + mode
+                assembly = Product.create({'name': code, 'engineering_code': code})
+                bom = Bom.create({
+                    'product_tmpl_id': assembly.product_tmpl_id.id,
+                    'type': 'normal',
+                    'bom_line_ids': [Command.create({'product_id': original.id, 'product_qty': 2})],
+                })
+                DateBom.scheduler_update_obsolete_bom(mode)
+                result = Bom._bom_find(assembly)[assembly]
+                self.assertEqual(result.bom_line_ids.product_id, released)
+                self.assertEqual(result.bom_line_ids.product_qty, 2)
+                self.assertEqual(bom.active, mode == 'update')
+
+        released.product_tmpl_id.with_user(self.admin).engineering_state = 'undermodify'
+        assembly = Product.create({'name': 'DATE-BOM-NO-RELEASE', 'engineering_code': 'DATE-BOM-NO-RELEASE'})
+        bom = Bom.create({
+            'product_tmpl_id': assembly.product_tmpl_id.id,
+            'type': 'normal',
+            'bom_line_ids': [Command.create({'product_id': original.id, 'product_qty': 2})],
+        })
+        for mode in ('update', 'new_bom'):
+            DateBom.scheduler_update_obsolete_bom(mode)
+            self.assertEqual(Bom._bom_find(assembly)[assembly], bom)
+            self.assertEqual(bom.bom_line_ids.product_id, original)

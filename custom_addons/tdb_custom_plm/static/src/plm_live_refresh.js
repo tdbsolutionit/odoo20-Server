@@ -110,3 +110,12 @@ for (const Controller of [FormController, ListController, KanbanController]) {
         },
     });
 }
+
+patch(FormController.prototype, {
+    async beforeVisibilityChange() {
+        if (!this.model?.root?.activeFields) {
+            return;
+        }
+        return super.beforeVisibilityChange(...arguments);
+    },
+});

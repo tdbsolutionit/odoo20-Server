@@ -5,6 +5,7 @@ from . import base
 from . import product_template
 from . import product_product
 from . import plm_document_history
+from . import plm_cad_open
 from . import ir_attachment
 from . import ir_attachment_relations
 from . import plm_checkout

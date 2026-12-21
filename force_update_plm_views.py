@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 # Copyright 2026 TDB Solution Co., Ltd.
+import base64
 import os
 import sys
 import time
 import importlib.util
 import subprocess
+from pathlib import Path
 
 
 def _stop_odoo_service():
@@ -656,6 +658,34 @@ def _run_upgrade():
     with Registry(db_name).cursor() as cr:
         env = odoo.api.Environment(cr, odoo.SUPERUSER_ID, {})
         _verify_plm_history_upgrade(env)
+        _sync_cad_custom_procedure(env, Path(odoo_dir) / "CustomProcedure.py")
+        cr.commit()
+
+
+def _sync_cad_custom_procedure(env, procedure_path):
+    installed = env["ir.module.module"].search_count([
+        ("name", "=", "plm_client_customprocedure"),
+        ("state", "=", "installed"),
+    ])
+    if not installed:
+        print("  [Bỏ qua] Chưa cài plm_client_customprocedure trên database đích.")
+        return
+    if not procedure_path.is_file():
+        print(f"  [Bỏ qua] Không tìm thấy CustomProcedure.py tại {procedure_path}.")
+        return
+
+    group = env.ref("plm.group_plm_integration_user")
+    payload = base64.b64encode(procedure_path.read_bytes()).decode("ascii")
+    current = group.custom_procedure
+    if current and current.to_base64() == payload and group.custom_procedure_fname == procedure_path.name:
+        print("  [OK] CustomProcedure.py của nhóm OdooPLM - Integration User đã cập nhật.")
+        return
+
+    group.write({
+        "custom_procedure": payload,
+        "custom_procedure_fname": procedure_path.name,
+    })
+    print("  [OK] Đã đồng bộ CustomProcedure.py cho nhóm OdooPLM - Integration User.")
 
 
 def _verify_plm_history_upgrade(env):

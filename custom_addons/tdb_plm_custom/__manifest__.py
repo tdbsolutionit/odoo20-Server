@@ -40,6 +40,7 @@ Tính năng chính:
         "product",
         "mrp",
         "bus",
+        "html_editor",
     ],
     "data": [
         "security/plm_desktop_token_security.xml",
@@ -61,6 +62,7 @@ Tính năng chính:
             "tdb_plm_custom/static/src/scss/plm_table_cells.scss",
             "tdb_plm_custom/static/src/scss/plm_preview.scss",
             "tdb_plm_custom/static/src/js/plm_realtime_reload.js",
+            "tdb_plm_custom/static/src/xml/translated_labels.xml",
         ],
     },
     "installable": True,

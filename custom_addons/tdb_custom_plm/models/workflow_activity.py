@@ -204,6 +204,8 @@ class WorkflowActivity(models.Model):
         self.check_access('read')
         if self.tdb_plm_kind:
             return self.action_tdb_open_workflow()
+        if self.tdb_is_eco_order:
+            return self._tdb_open_change_order()
         if self.change_activity_type in ('request', 'plm_activity'):
             return {
                 'type': 'ir.actions.act_window',

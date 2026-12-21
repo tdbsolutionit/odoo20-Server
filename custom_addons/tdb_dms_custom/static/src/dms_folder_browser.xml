@@ -1,38 +1,38 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <templates xml:space="preserve">
-    <t t-name="tdb_dms_custom.NewFolderButton">
-        <button t-if="this.state.allowedDirectoryId" type="button" class="btn btn-secondary mx-1"
-                t-att-disabled="this.state.opening" t-on-click="this.openWizard">
-            <i class="fa fa-folder-o me-1" aria-hidden="true"/>Thư mục mới
-        </button>
-    </t>
-    <t t-inherit="dms.ListButtons" t-inherit-mode="extension">
-        <xpath expr="//input[@name='ufile']" position="before">
-            <TdbNewFolderButton t-if="this.showTdbNewFolderButton"/>
-        </xpath>
-    </t>
-    <t t-inherit="dms.KanbanButtons" t-inherit-mode="extension">
-        <xpath expr="//div[hasclass('o_cp_buttons')]" position="inside">
-            <TdbNewFolderButton t-if="this.showTdbNewFolderButton"/>
-        </xpath>
-    </t>
     <t t-name="tdb_dms_custom.FolderBrowser">
-        <t t-if="this.props.columnCount">
-            <tr t-if="this.ancestors.length" class="bg-view">
-                <td t-att-colspan="this.props.columnCount">
-                    <t t-call="tdb_dms_custom.FolderPath"/>
+        <t t-if="this.props.pathOnly">
+            <div t-if="this.ancestors.length" class="px-3 pt-2 bg-view border-bottom">
+                <t t-call="tdb_dms_custom.FolderPath"/>
+            </div>
+        </t>
+        <t t-elif="this.props.columnCount">
+            <tr t-foreach="this.folders" t-as="folder" t-key="folder.id"
+                class="cursor-pointer" t-on-click="() => this.openFolder(folder.id)">
+                <td t-if="this.props.hasSelectors" class="o_list_record_selector text-center align-middle">
+                    <i class="oi text-warning" data-icon="folder" aria-hidden="true"/>
                 </td>
-            </tr>
-            <tr t-foreach="this.folders" t-as="folder" t-key="folder.id">
-                <td t-att-colspan="this.props.columnCount" class="p-0">
-                    <div class="d-flex align-items-center pe-2">
-                        <button type="button" class="btn btn-link flex-grow-1 text-start text-body text-decoration-none ps-4 py-2"
-                                t-on-click="() => this.openFolder(folder.id)">
-                            <i class="fa fa-folder text-warning me-2" aria-hidden="true"/>
-                            <span class="text-break" t-esc="folder.display_name"/>
+                <td t-foreach="this.props.columns" t-as="column" t-key="column.id" class="align-middle">
+                    <div t-if="column.name === 'name'" class="d-flex align-items-center">
+                        <button type="button" class="btn btn-link p-0 border-0 text-start text-body text-decoration-none text-truncate"
+                                t-att-title="folder.display_name"
+                                t-on-click.stop="() => this.openFolder(folder.id)">
+                            <i t-if="!this.props.hasSelectors" class="oi text-warning me-2"
+                               data-icon="folder" aria-hidden="true"/>
+                            <t t-esc="folder.display_name"/>
                         </button>
-                        <t t-call="tdb_dms_custom.FolderSettingsButton"/>
+                        <span t-if="column_last and !this.trailingColumnCount" class="ms-auto">
+                            <t t-call="tdb_dms_custom.FolderSettingsButton" folder="folder"/>
+                        </span>
                     </div>
+                    <t t-if="column.name === 'write_date'" t-esc="this.formatFolderWriteDate(folder)"/>
+                    <t t-if="column.name === 'mimetype'">Folder</t>
+                    <div t-if="column.name !== 'name' and column_last and !this.trailingColumnCount" class="text-end">
+                        <t t-call="tdb_dms_custom.FolderSettingsButton" folder="folder"/>
+                    </div>
+                </td>
+                <td t-if="this.trailingColumnCount" t-att-colspan="this.trailingColumnCount" class="text-end align-middle">
+                    <t t-call="tdb_dms_custom.FolderSettingsButton" folder="folder"/>
                 </td>
             </tr>
         </t>
@@ -50,16 +50,67 @@
             </div>
         </section>
     </t>
+    <t t-name="tdb_dms_custom.ProjectFolderTree">
+        <aside t-if="this.projectFolder" t-ref="this.panel"
+               class="bg-view border-end overflow-auto flex-shrink-0 p-2"
+               t-attf-style="width: {{this.panelWidth}}px; max-width: min(100%, max(144px, 50vw));"
+               aria-label="Project folder tree">
+            <ul class="list-unstyled mb-0">
+                <li t-foreach="this.visibleFolders" t-as="folder" t-key="folder.id" class="d-flex">
+                    <span t-foreach="folder.ancestorLines" t-as="continues" t-key="continues_index"
+                          class="position-relative flex-shrink-0" style="width: 1.25rem;" aria-hidden="true">
+                        <span t-if="continues" class="position-absolute top-0 start-50 h-100 border-start"/>
+                    </span>
+                    <span t-if="folder.isLast !== undefined" class="position-relative flex-shrink-0"
+                          style="width: 1.25rem;" aria-hidden="true">
+                        <span class="position-absolute top-0 start-50 border-start"
+                              t-att-class="folder.isLast ? 'h-50' : 'h-100'"/>
+                        <span class="position-absolute top-50 start-50 w-50 border-top"/>
+                    </span>
+                    <div class="d-flex align-items-center flex-grow-1 min-w-0 rounded"
+                         t-att-class="{'bg-info-subtle fw-bold': folder.id === this.section.activeValueId}">
+                        <button t-if="folder.hasChildren" type="button"
+                                class="btn border-0 px-0 py-0 flex-shrink-0" style="width: 1.25rem;"
+                                t-att-aria-expanded="this.collapsed[folder.id] ? 'false' : 'true'"
+                                aria-label="Expand or collapse branch" t-on-click="() => this.toggleBranch(folder)">
+                            <i class="oi text-muted" t-att-data-icon="this.collapsed[folder.id] ? 'arrow_right' : 'arrow_drop_down'"
+                               aria-hidden="true"/>
+                        </button>
+                        <span t-else="" class="flex-shrink-0" style="width: 1.25rem;" aria-hidden="true"/>
+                        <button type="button" class="btn text-start text-truncate flex-grow-1 min-w-0 px-1 py-2"
+                                t-att-title="folder.name"
+                                t-att-class="{'fw-bold': folder.id === this.section.activeValueId}"
+                                t-att-aria-current="folder.id === this.section.activeValueId ? 'location' : undefined"
+                                t-on-click="() => this.openFolder(folder.id)">
+                            <t t-esc="folder.name"/>
+                        </button>
+                    </div>
+                </li>
+            </ul>
+        </aside>
+        <div t-if="this.projectFolder"
+             class="o_search_panel_resize d-none d-md-block flex-shrink-0 bg-primary px-1 opacity-0 opacity-100-hover"
+             style="touch-action: none;" role="separator" aria-orientation="vertical" tabindex="0"
+             aria-label="Resize project folder tree" aria-valuemin="144"
+             t-att-aria-valuemax="this.maxPanelWidth"
+             t-att-aria-valuenow="this.panelWidth"
+             t-on-pointerdown="this.startPanelResize"
+             t-on-pointermove="this.movePanelResize"
+             t-on-pointerup="this.stopPanelResize"
+             t-on-pointercancel="this.stopPanelResize"
+             t-on-lostpointercapture="this.stopPanelResize"
+             t-on-keydown="this.resizePanelWithKeyboard"/>
+    </t>
     <t t-name="tdb_dms_custom.FolderSettingsButton">
         <button type="button" class="btn btn-light px-2 py-0 flex-shrink-0 fs-5 fw-bold"
-                title="Thông tin thư mục" aria-label="Thông tin thư mục"
+                title="Folder information" aria-label="Folder information"
                 t-on-click.stop="() => this.openFolderSettings(folder.id)">
             <span aria-hidden="true">⋯</span>
         </button>
     </t>
     <t t-name="tdb_dms_custom.FolderPath">
-            <nav t-if="this.ancestors.length" class="d-flex flex-wrap align-items-center mb-2" aria-label="Đường dẫn thư mục">
-                <button type="button" class="btn btn-link px-1" t-on-click="() => this.openFolder(false)">Tất cả</button>
+            <nav t-if="this.ancestors.length" class="d-flex flex-wrap align-items-center mb-2" aria-label="Folder path">
+                <button type="button" class="btn btn-link px-1" t-on-click="() => this.openFolder(false)">All</button>
                 <t t-foreach="this.ancestors" t-as="folder" t-key="folder.id">
                     <span aria-hidden="true">›</span>
                     <t t-if="folder_last">
@@ -76,8 +127,17 @@
         </xpath>
     </t>
     <t t-inherit="dms.ListRenderer" t-inherit-mode="extension">
+        <xpath expr="//div[hasclass('o_list_renderer')]" position="before">
+            <TdbProjectFolderTree t-if="this.showTdbFolderBrowser" searchModel="this.env.searchModel"
+                                  orderBy="this.props.list.orderBy"/>
+        </xpath>
+        <xpath expr="//table[@t-ref='this.tableRef']" position="before">
+            <TdbFolderBrowser t-if="this.showTdbFolderBrowser" searchModel="this.env.searchModel" pathOnly="true"/>
+        </xpath>
         <xpath expr="//tbody[hasclass('ui-sortable')]/t[@t-call]" position="before">
-            <TdbFolderBrowser t-if="this.showTdbFolderBrowser" searchModel="this.env.searchModel" columnCount="this.nbCols"/>
+            <TdbFolderBrowser t-if="this.showTdbFolderBrowser" searchModel="this.env.searchModel"
+                              columnCount="this.nbCols" columns="this.columns" hasSelectors="this.hasSelectors"
+                              orderBy="this.props.list.orderBy"/>
         </xpath>
     </t>
 </templates>

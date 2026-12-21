@@ -1,0 +1,164 @@
+# Translation of Odoo Server.
+# This file contains the translation of the following modules:
+#   * plm_project_link
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 20.0\n"
+"Language: vi\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "3D Preview"
+msgstr "Xem trước 3D"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "Name"
+msgstr "Tên"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_list
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_search
+msgid "Revision"
+msgstr "Phiên bản"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "Engineering State"
+msgstr "Trạng thái kỹ thuật"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_list
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_search
+msgid "Engineering Code"
+msgstr "Mã kỹ thuật"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "Key Holder"
+msgstr "Người giữ khóa"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "Type"
+msgstr "Loại"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "Engineering Part"
+msgstr "Linh kiện kỹ thuật"
+
+#. module: plm_project_link
+#: model:ir.actions.server,name:plm_project_link.action_plm_engineering_folder
+#: model:ir.ui.menu,name:plm_project_link.menu_plm_projects
+msgid "Projects"
+msgstr "Dự án"
+
+#. module: plm_project_link
+#. odoo-javascript
+#. odoo-python
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_assign_directory_documents_form
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_directory_form_assign_cad
+#: code:addons/plm_project_link/static/src/assign_directory_documents.xml:0
+#: code:addons/plm_project_link/wizard/assign_directory_documents.py:0
+msgid "Assign CAD Documents / Parts"
+msgstr "Gán tài liệu CAD / linh kiện"
+
+#. module: plm_project_link
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_list
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_search
+msgid "Find CAD Documents"
+msgstr "Tìm kiếm tài liệu CAD"
+
+#. module: plm_project_link
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_list
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_search
+msgid "File Name"
+msgstr "Tên tệp"
+
+#. module: plm_project_link
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_list
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_document_search
+msgid "State"
+msgstr "Trạng thái"
+
+#. module: plm_project_link
+#: model:ir.model.fields,field_description:plm_project_link.field_plm_assign_directory_documents__directory_id
+msgid "Destination Folder"
+msgstr "Thư mục đích"
+
+#. module: plm_project_link
+#: model:ir.model.fields,field_description:plm_project_link.field_plm_assign_directory_documents__document_ids
+msgid "CAD Documents"
+msgstr "Tài liệu CAD"
+
+#. module: plm_project_link
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_part_list
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_cad_assignment_part_search
+#: model:ir.model.fields,field_description:plm_project_link.field_plm_assign_directory_documents__part_ids
+msgid "Engineering Parts"
+msgstr "Linh kiện kỹ thuật"
+
+#. module: plm_project_link
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_assign_directory_documents_form
+msgid "Find a document or select Search More…"
+msgstr "Tìm tài liệu hoặc chọn Tìm kiếm thêm…"
+
+#. module: plm_project_link
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_assign_directory_documents_form
+msgid "Find a part by name or engineering code…"
+msgstr "Tìm linh kiện theo tên hoặc mã kỹ thuật…"
+
+#. module: plm_project_link
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_assign_directory_documents_form
+msgid "Assign"
+msgstr "Gán"
+
+#. module: plm_project_link
+#: model_terms:ir.ui.view,arch_db:plm_project_link.view_assign_directory_documents_form
+msgid "Cancel"
+msgstr "Hủy"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "%s selected"
+msgstr "Đã chọn %s"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "Remove from Project Folder"
+msgstr "Gỡ khỏi thư mục dự án"
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "Remove the selected items from this folder? The original PLM records and their files are kept."
+msgstr "Gỡ các mục đã chọn khỏi thư mục này? Bản ghi PLM gốc và các tệp của chúng vẫn được giữ lại."
+
+#. module: plm_project_link
+#. odoo-javascript
+#: code:addons/plm_project_link/static/src/assign_directory_documents.js:0
+msgid "Remove"
+msgstr "Gỡ"
+
+#. module: plm_project_link
+#. odoo-python
+#: code:addons/plm_project_link/wizard/assign_directory_documents.py:0
+msgid "A CAD document is being updated. Try again."
+msgstr "Tài liệu CAD đang được cập nhật. Vui lòng thử lại."

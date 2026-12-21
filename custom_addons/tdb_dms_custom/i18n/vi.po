@@ -26,3 +26,85 @@ msgstr "Tạo thư mục con"
 msgid "Bộ lọc ngày tải lên file"
 msgstr "Bộ lọc ngày tải lên file"
 
+#. module: tdb_dms_custom
+#: model_terms:ir.ui.view,arch_db:tdb_dms_custom.view_dms_file_tree_inherit_tdb
+msgid "Name"
+msgstr "Tên"
+
+#. module: tdb_dms_custom
+#: model_terms:ir.ui.view,arch_db:tdb_dms_custom.view_dms_file_tree_inherit_tdb
+msgid "Last Updated on"
+msgstr "Cập nhật lần cuối"
+
+#. module: tdb_dms_custom
+#: model_terms:ir.ui.view,arch_db:tdb_dms_custom.view_dms_file_tree_inherit_tdb
+msgid "Size"
+msgstr "Kích thước"
+
+#. module: tdb_dms_custom
+#: model_terms:ir.ui.view,arch_db:tdb_dms_custom.view_dms_file_tree_inherit_tdb
+msgid "Type"
+msgstr "Loại"
+
+#. module: tdb_dms_custom
+#: model_terms:ir.ui.view,arch_db:tdb_dms_custom.view_dms_file_tree_inherit_tdb
+msgid "Tags"
+msgstr "Thẻ"
+
+#. module: tdb_dms_custom
+#: model_terms:ir.ui.view,arch_db:tdb_dms_custom.view_dms_file_tree_inherit_tdb
+msgid "Deleted By"
+msgstr "Người xóa"
+
+#. module: tdb_dms_custom
+#: model_terms:ir.ui.view,arch_db:tdb_dms_custom.view_dms_file_tree_inherit_tdb
+msgid "Deleted On"
+msgstr "Thời gian xóa"
+
+#. module: tdb_dms_custom
+#: model_terms:ir.ui.view,arch_db:tdb_dms_custom.view_dms_file_tree_inherit_tdb
+msgid "Original Folder"
+msgstr "Thư mục ban đầu"
+
+#. module: tdb_dms_custom
+#. odoo-javascript
+#: code:addons/tdb_dms_custom/static/src/dms_folder_browser.xml:0
+msgid "Folder"
+msgstr "Thư mục"
+
+#. module: tdb_dms_custom
+#. odoo-javascript
+#: code:addons/tdb_dms_custom/static/src/dms_folder_browser.xml:0
+msgid "All"
+msgstr "Tất cả"
+
+#. module: tdb_dms_custom
+#. odoo-javascript
+#: code:addons/tdb_dms_custom/static/src/dms_folder_browser.xml:0
+msgid "Project folder tree"
+msgstr "Cây thư mục dự án"
+
+#. module: tdb_dms_custom
+#. odoo-javascript
+#: code:addons/tdb_dms_custom/static/src/dms_folder_browser.xml:0
+msgid "Expand or collapse branch"
+msgstr "Mở hoặc thu gọn nhánh"
+
+#. module: tdb_dms_custom
+#. odoo-javascript
+#: code:addons/tdb_dms_custom/static/src/dms_folder_browser.xml:0
+msgid "Resize project folder tree"
+msgstr "Đổi chiều rộng cây thư mục dự án"
+
+#. module: tdb_dms_custom
+#. odoo-javascript
+#: code:addons/tdb_dms_custom/static/src/dms_folder_browser.xml:0
+msgid "Folder information"
+msgstr "Thông tin thư mục"
+
+#. module: tdb_dms_custom
+#. odoo-javascript
+#: code:addons/tdb_dms_custom/static/src/dms_folder_browser.xml:0
+msgid "Folder path"
+msgstr "Đường dẫn thư mục"
+

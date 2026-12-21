@@ -1,0 +1,197 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_plm_compare_bom" model="ir.ui.view">
+        <field name="name">Compare BoMs</field>
+        <field name="model">plm.compare.bom</field>
+        <field name="priority" eval="10"/>
+        <field name="arch" type="xml">
+            <form string="Compare BoMs">
+                <div>This wizard will allow to compare two Bill of Materials."</div>
+                <group col="2" colspan="4">
+                    <field name="bom_id1"/>
+                    <field name="bom_id2"/>
+                    <field name="type_id1" invisible="1"/>
+                    <field name="type_id2" invisible="1"/>
+                </group>
+                <newline/>
+                <group>
+                    <field name="compute_type" widget="radio"/>
+                    <field name="follow_kit_subcontract"
+                           invisible="type_id1 != 'normal' or type_id2 != 'normal'"/>
+                </group>
+                <footer>
+                    <button name="action_compare_Bom"
+                            class="oe_highlight"
+                            string="Compare selected BoMs"
+                            type="object"/>
+                    <button name="action_compare_tree"
+                            string="Multilevel comparison"
+                            type="object"/>
+                    <button string="Cancel" class="oe_link" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="act_plm_compare_bom" model="ir.actions.act_window">
+        <field name="name">PLM Compare BoMs</field>
+        <field name="res_model">plm.compare.bom</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+
+    <record id="mrp.action_open_bom_lines" model="ir.actions.server">
+        <field name="code">
+            action = {
+                "type": "ir.actions.act_window",
+                "name": "Compare BoMs",
+                "res_model": "plm.compare.bom",
+                "view_mode": "form",
+                "target": "new",
+                "context": dict(env.context, active_ids=env.context.get("active_ids", [])),
+            }
+        </field>
+    </record>
+
+    <!--    Visualization BoM Views-->
+    <record id="plm_visualize_diff_form" model="ir.ui.view">
+        <field name="name">plm.visualize.diff.form</field>
+        <field name="model">plm.compare.bom</field>
+        <field name="priority" eval="15"/>
+        <field name="arch" type="xml">
+            <form string="Visualize BoM">
+                <field name="bom_are_equal" invisible="True"/>
+                <div style="text-align: left; font-size: 15px;background-color: lightgreen;"
+                     invisible="bom_are_equal==False">
+                    <span title="Attentio_bom_equal"
+                          style="color:blu;width:100%;text-align:left;font-size:30px">
+                        <i class="oi" data-icon="warning"/> Attention: The two bom are
+                        equal !!
+                        <br/>
+                    </span>
+                </div>
+                <field name="to_update" invisible="True"/>
+                <div style="text-align: left; font-size: 15px;background-color: lightpink;"
+                     invisible="to_update==False">
+                    <table>
+                        <tr>
+                            <td>
+                                <button type="object" name="update_bom" icon="save" string="Save"/>
+                            </td>
+                            <td>
+                                <span title="Attention_some_change"
+                                      style="color:red;width:100%;text-align:left;font-size:30px">
+                                    <i class="oi" data-icon="warning"/> Attention: Press
+                                    this Button in order to save your change !!
+                                    <br/>
+                                </span>
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+                <div class="row g-3 my-1 o_plm_compare_bom_cards">
+                    <div class="col-md-6">
+                        <div class="card">
+                            <div class="card-body py-2">
+                                <div class="text-muted small">Left</div>
+                                <field name="bom_id1" readonly="True" class="fw-bold"/>
+                                <div class="small">
+                                    <field name="type_id1" readonly="True" class="d-inline"/>
+                                    · rev. <field name="revision1" readonly="True" class="d-inline"/>
+                                    · <field name="description1" readonly="True" class="d-inline"/>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="card">
+                            <div class="card-body py-2">
+                                <div class="text-muted small">Right</div>
+                                <field name="bom_id2" readonly="True" class="fw-bold"/>
+                                <div class="small">
+                                    <field name="type_id2" readonly="True" class="d-inline"/>
+                                    · rev. <field name="revision2" readonly="True" class="d-inline"/>
+                                    · <field name="description2" readonly="True" class="d-inline"/>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <group colspan="4" col="12">
+                    <group col="6" colspan="6">
+                        <field colspan="2" name="anotinb" nolabel="1">
+                            <list editable="bottom"
+                                  create="0"
+                                  delete="0"
+                                  decoration-bf="reason != ''"
+                                  decoration-success="reason == 'added'"
+                                  decoration-warning="reason == 'changed'"
+                                  decoration-muted="reason == 'changed_qty'">
+                                <button name="delete_bom_line"
+                                        type="object"
+                                        string="Delete Left"
+                                        class="oe_stat_button"
+                                        icon="delete"/>
+                                <field name="itemnum" select="True"/>
+                                <field name="bom_idrow" invisible="1"/>
+                                <field name="part_id" select="True" optional="hide" readonly="1"/>
+                                <field name="revision" select="True"/>
+                                <field name="description" select="True"/>
+                                <field name="itemqty"
+                                       select="True"
+                                       readonly="parent.compute_type == 'summarized' or reason == 'new'"/>
+                                <field name="reason" invisible="1"/>
+                                <button name="copy_right_left"
+                                        type="object"
+                                        string="Copy Left"
+                                        class="oe_stat_button"
+                                        icon="chevron_right"/>
+                                <button name="move_right_left"
+                                        type="object"
+                                        string="Move Left"
+                                        class="oe_stat_button"
+                                        icon="keyboard_double_arrow_right"/>
+                            </list>
+                        </field>
+                    </group>
+                    <group col="6" colspan="6">
+                        <field colspan="2" name="bnotina" nolabel="1">
+                            <list editable="bottom"
+                                  create="0"
+                                  delete="0"
+                                  decoration-bf="reason != ''"
+                                  decoration-success="reason == 'added'"
+                                  decoration-warning="reason == 'changed'"
+                                  decoration-muted="reason == 'changed_qty'">
+                                <button name="copy_left_right"
+                                        type="object"
+                                        string="Copy Right"
+                                        class="oe_stat_button"
+                                        icon="chevron_left"/>
+                                <button name="move_left_left"
+                                        type="object"
+                                        string="Move Left"
+                                        class="oe_stat_button"
+                                        icon="keyboard_double_arrow_left"/>
+                                <field name="itemnum" select="True"/>
+                                <field name="bom_idrow" invisible="1"/>
+                                <field name="part_id" select="True" optional="hide" readonly="1"/>
+                                <field name="revision" select="True"/>
+                                <field name="description" select="True"/>
+                                <field name="itemqty"
+                                       select="True"
+                                       readonly="parent.compute_type == 'summarized' or reason == 'new'"/>
+                                <field name="reason" invisible="1"/>
+                                <button name="delete_bom_line"
+                                        type="object"
+                                        string="Delete Left"
+                                        class="oe_stat_button"
+                                        icon="delete"/>
+                            </list>
+                        </field>
+                    </group>
+                </group>
+            </form>
+        </field>
+    </record>
+</odoo>

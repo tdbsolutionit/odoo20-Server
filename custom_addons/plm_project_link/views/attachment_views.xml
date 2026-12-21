@@ -6,6 +6,9 @@
         <field name="inherit_id" ref="plm.view_attachment_form_plm_hinerit"/>
         <field name="arch" type="xml">
             <xpath expr="//group[@name='main_doc_info']" position="inside">
+                <field name="plm_dms_directory_id" groups="base.group_system"
+                       domain="[('is_hidden', '=', False), ('is_recycle_bin', '=', False)]"
+                       options="{'no_create': True}"/>
                 <field name="plm_project_id" string="Dự án" readonly="1"/>
                 <field name="plm_folder" string="Thư mục" readonly="1"/>
             </xpath>

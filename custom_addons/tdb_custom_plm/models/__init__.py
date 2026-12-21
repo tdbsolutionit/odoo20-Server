@@ -6,4 +6,5 @@ from . import live_updates
 from . import workflow_activity
 from . import selective_review
 from . import eco_revision
+from . import eco_impact
 from . import plm_view_translations

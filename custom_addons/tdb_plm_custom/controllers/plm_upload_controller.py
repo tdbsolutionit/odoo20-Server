@@ -164,6 +164,7 @@ class TdbPlmUploadDocument(UploadDocument):
 
         try:
             with request.env.cr.savepoint():
+                doc = request.env["ir.attachment"].browse()
                 if doc_id and mod_file:
                     record_id = json.loads(doc_id)
                     doc = request.env["ir.attachment"].search([("id", "=", record_id), ("is_plm", "=", True)])
@@ -171,9 +172,23 @@ class TdbPlmUploadDocument(UploadDocument):
                         doc.check_access("write")
                         doc._lock_checkout_documents()
                         doc._require_own_checkout()
+                        if doc.file_size:
+                            # Preserve a pre-existing file once if history does not already capture it.
+                            doc._create_document_history_snapshot(
+                                description=request.env._("Lưu bản vẽ trước khi cập nhật"),
+                                user_id=doc.write_uid or doc.create_uid or request.env.user,
+                                skip_empty=True,
+                            )
+                        request.update_context(skip_document_history=True)
                 response = super().upload(mod_file=mod_file, doc_id=doc_id, filename=filename, **kw)
                 if response.status_code >= 400:
                     abort(response)
+                if doc:
+                    doc._create_document_history_snapshot(
+                        description=request.env._("Lưu bản vẽ sau khi cập nhật"),
+                        user_id=request.env.user,
+                        skip_empty=True,
+                    )
                 return response
         except ValueError:
             return Response("Invalid CAD document ID.", status=400)

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_cad_assignment_document_list" model="ir.ui.view">
+        <field name="name">plm.cad.assignment.document.list</field>
+        <field name="model">ir.attachment</field>
+        <field name="arch" type="xml">
+            <list string="Find CAD Documents" create="0" edit="0" delete="0">
+                <field name="name" string="File Name"/>
+                <field name="engineering_code" string="Engineering Code"/>
+                <field name="engineering_revision" string="Revision"/>
+                <field name="engineering_state" string="State"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_cad_assignment_document_search" model="ir.ui.view">
+        <field name="name">plm.cad.assignment.document.search</field>
+        <field name="model">ir.attachment</field>
+        <field name="arch" type="xml">
+            <search string="Find CAD Documents">
+                <field name="name" string="File Name"/>
+                <field name="engineering_code" string="Engineering Code"/>
+                <field name="engineering_revision" string="Revision"/>
+                <field name="engineering_state" string="State"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_cad_assignment_part_list" model="ir.ui.view">
+        <field name="name">plm.cad.assignment.part.list</field>
+        <field name="model">product.product</field>
+        <field name="arch" type="xml">
+            <list string="Engineering Parts" create="0" edit="0" delete="0">
+                <field name="name"/>
+                <field name="engineering_code"/>
+                <field name="engineering_revision"/>
+                <field name="engineering_state"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_cad_assignment_part_search" model="ir.ui.view">
+        <field name="name">plm.cad.assignment.part.search</field>
+        <field name="model">product.product</field>
+        <field name="arch" type="xml">
+            <search string="Engineering Parts">
+                <field name="name"/>
+                <field name="engineering_code"/>
+                <field name="engineering_revision"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_assign_directory_documents_form" model="ir.ui.view">
+        <field name="name">plm.assign.directory.documents.form</field>
+        <field name="model">plm.assign.directory.documents</field>
+        <field name="arch" type="xml">
+            <form string="Assign CAD Documents / Parts">
+                <group>
+                    <field name="directory_id" readonly="1"/>
+                    <field name="document_ids" widget="many2many_tags"
+                           domain="[('is_plm', '=', True), ('res_field', '=', False), ('has_cad_folder', '=', False)]"
+                           context="{'list_view_ref': 'plm_project_link.view_cad_assignment_document_list', 'search_view_ref': 'plm_project_link.view_cad_assignment_document_search', 'cad_assignment_label': True}"
+                           options="{'no_create': True}"
+                           placeholder="Find a document or select Search More…"/>
+                    <field name="part_ids" widget="many2many_tags"
+                           domain="[('engineering_code', '!=', False)]"
+                           context="{'list_view_ref': 'plm_project_link.view_cad_assignment_part_list', 'search_view_ref': 'plm_project_link.view_cad_assignment_part_search'}"
+                           options="{'no_create': True}"
+                           placeholder="Find a part by name or engineering code…"/>
+                </group>
+                <footer>
+                    <button name="action_confirm" type="object" string="Assign" class="btn-primary"/>
+                    <button string="Cancel" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_directory_form_assign_cad" model="ir.ui.view">
+        <field name="name">dms.directory.form.assign.cad</field>
+        <field name="model">dms.directory</field>
+        <field name="inherit_id" ref="tdb_dms_custom.view_dms_directory_form_inherit_tdb"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header" position="inside">
+                <field name="is_hidden" invisible="1"/>
+                <field name="can_assign_cad_documents" invisible="1"/>
+                <button name="action_assign_cad_documents" type="object" string="Assign CAD Documents / Parts"
+                        invisible="not is_project_folder or not can_assign_cad_documents"/>
+            </xpath>
+        </field>
+    </record>
+    <asset id="assign_directory_documents_script" name="Assign CAD documents from the project tree">
+        <bundle>web.assets_backend</bundle>
+        <path>plm_project_link/static/src/assign_directory_documents.js</path>
+        <field name="sequence" eval="17"/>
+    </asset>
+    <asset id="assign_directory_documents_template" name="Assign CAD documents project tree button">
+        <bundle>web.assets_backend</bundle>
+        <path>plm_project_link/static/src/assign_directory_documents.xml</path>
+        <field name="sequence" eval="17"/>
+    </asset>
+</odoo>

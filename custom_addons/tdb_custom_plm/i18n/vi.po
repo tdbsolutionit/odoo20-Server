@@ -1723,3 +1723,156 @@ msgstr "Ngày chuyển trạng thái"
 #: code:addons/tdb_custom_plm/models/workflow_activity.py:0
 msgid "Workflow task history cannot be deleted manually."
 msgstr "Không thể xóa thủ công lịch sử công việc của quy trình."
+
+#. module: tdb_custom_plm
+#: model:ir.actions.act_window,name:tdb_custom_plm.action_plm_change_order
+msgid "Change Order"
+msgstr "Lệnh thay đổi"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.eco_affected_revisions_form
+msgid "Affected Revision"
+msgstr "Phiên bản bị ảnh hưởng"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_eco_revision__original_name
+msgid "Original"
+msgstr "Đối tượng gốc"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_eco_revision__replacement_name
+msgid "Replacement"
+msgstr "Đối tượng thay thế"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.eco_impact_form
+msgid "Impact Review"
+msgstr "Đánh giá ảnh hưởng"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.eco_impact_form
+msgid "Refresh BoM Impact"
+msgstr "Cập nhật ảnh hưởng BoM"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.eco_impact_form
+msgid "Apply Selected BoMs"
+msgstr "Áp dụng BoM đã chọn"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.eco_impact_form
+msgid "Manufacturing Orders"
+msgstr "Lệnh sản xuất"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.eco_impact_form
+msgid "Purchase Orders"
+msgstr "Đơn mua hàng"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.eco_impact_form
+msgid "Inventory"
+msgstr "Tồn kho"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.eco_impact_form
+msgid "Refresh the preview and clear selections for BoMs that have yet to be applied?"
+msgstr "Cập nhật bản xem trước và bỏ chọn các BoM chưa được áp dụng?"
+
+#. module: tdb_custom_plm
+#: model_terms:ir.ui.view,arch_db:tdb_custom_plm.eco_impact_form
+msgid "Apply the reviewed replacements to the selected BoMs?"
+msgstr "Áp dụng các thay thế đã rà soát cho những BoM đã chọn?"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_eco_bom_impact__selected
+msgid "Apply"
+msgstr "Áp dụng"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_eco_bom_impact__bom_id
+msgid "Affected BoM"
+msgstr "BoM bị ảnh hưởng"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_eco_bom_impact__summary
+msgid "Proposed Component Changes"
+msgstr "Thay đổi linh kiện đề xuất"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_eco_bom_impact__applied_bom_id
+msgid "Resulting BoM"
+msgstr "BoM kết quả"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_eco_bom_impact__applied_at
+msgid "Applied At"
+msgstr "Thời điểm áp dụng"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_tdb_plm_eco_bom_impact__applied_by
+msgid "Applied By"
+msgstr "Người áp dụng"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_mail_activity__tdb_eco_production_decision
+msgid "Manufacturing Decision"
+msgstr "Quyết định sản xuất"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_mail_activity__tdb_eco_purchase_decision
+msgid "Purchasing Decision"
+msgstr "Quyết định mua hàng"
+
+#. module: tdb_custom_plm
+#: model:ir.model.fields,field_description:tdb_custom_plm.field_mail_activity__tdb_eco_stock_decision
+msgid "Inventory Decision"
+msgstr "Quyết định về tồn kho"
+
+#. module: tdb_custom_plm
+#. odoo-python
+#: code:addons/tdb_custom_plm/models/eco_impact.py:0
+msgid "Affected Manufacturing Orders"
+msgstr "Lệnh sản xuất bị ảnh hưởng"
+
+#. module: tdb_custom_plm
+#. odoo-python
+#: code:addons/tdb_custom_plm/models/eco_impact.py:0
+msgid "Affected Purchase Lines"
+msgstr "Dòng đơn mua hàng bị ảnh hưởng"
+
+#. module: tdb_custom_plm
+#. odoo-python
+#: code:addons/tdb_custom_plm/models/eco_impact.py:0
+msgid "Affected Inventory"
+msgstr "Tồn kho bị ảnh hưởng"
+
+#. module: tdb_custom_plm
+#. odoo-python
+#: code:addons/tdb_custom_plm/models/eco_impact.py:0
+msgid "Select a replacement revision"
+msgstr "Chọn phiên bản thay thế"
+
+#. module: tdb_custom_plm
+#. odoo-python
+#: code:addons/tdb_custom_plm/models/eco_impact.py:0
+msgid "%(old)s (Rev %(old_revision)s) → %(new)s · %(quantity)s %(unit)s"
+msgstr "%(old)s (Phiên bản %(old_revision)s) → %(new)s · %(quantity)s %(unit)s"
+
+#. module: tdb_custom_plm
+#. odoo-python
+#: code:addons/tdb_custom_plm/models/eco_impact.py:0
+msgid "Add an affected Part revision before reviewing BoM impact."
+msgstr "Thêm phiên bản linh kiện bị ảnh hưởng trước khi đánh giá ảnh hưởng đến BoM."
+
+#. module: tdb_custom_plm
+#. odoo-python
+#: code:addons/tdb_custom_plm/models/eco_impact.py:0
+msgid "A selected BoM or replacement changed. Refresh BoM Impact and review it again."
+msgstr "BoM đã chọn hoặc phiên bản thay thế đã thay đổi. Hãy cập nhật và đánh giá lại ảnh hưởng BoM."
+
+#. module: tdb_custom_plm
+#. odoo-python
+#: code:addons/tdb_custom_plm/models/eco_impact.py:0
+msgid "Apply or clear the selected BoMs before completing the ECO."
+msgstr "Áp dụng hoặc bỏ chọn các BoM đã chọn trước khi hoàn tất ECO."

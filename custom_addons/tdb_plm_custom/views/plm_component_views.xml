@@ -218,6 +218,12 @@
         <field name="priority" eval="10"/>
         <field name="arch" type="xml">
             <!-- Header buttons -->
+            <xpath expr="//header" position="inside">
+                <field name="has_cad_assembly" invisible="1"/>
+                <button name="action_create_manufacturing_bom" type="object"
+                        string="Create Manufacturing BoM" invisible="not has_cad_assembly"
+                        confirm="Create a Manufacturing BoM from this assembly revision's Engineering BoM?"/>
+            </xpath>
             <xpath expr="//button[@name='action_release']" position="attributes">
                 <attribute name="string">Release Component</attribute>
             </xpath>

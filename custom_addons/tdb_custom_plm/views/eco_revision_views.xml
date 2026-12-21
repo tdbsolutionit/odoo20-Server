@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <record id="action_plm_change_order" model="ir.actions.act_window">
+        <field name="name">Change Order</field>
+        <field name="path">plm-change-order</field>
+        <field name="res_model">mail.activity</field>
+        <field name="view_mode">form</field>
+        <field name="view_id" ref="mail.mail_activity_view_form_popup"/>
+        <field name="target">current</field>
+        <field name="context">{'tdb_eco_full_page': True}</field>
+    </record>
     <record id="eco_affected_revisions_form" model="ir.ui.view">
         <field name="name">tdb.plm.eco.affected.revisions</field>
         <field name="model">mail.activity</field>
@@ -90,24 +99,37 @@
                 <field name="active" invisible="1"/>
                 <div class="w-100 mw-100 mt-3" invisible="not tdb_is_eco_order">
                     <separator string="Affected Revisions"/>
-                    <field name="tdb_eco_revision_ids" class="w-100 d-block" nolabel="1"
+                    <field name="tdb_eco_default_part_id" invisible="1"/>
+                    <field name="tdb_eco_revision_ids" class="w-100 d-block" nolabel="1" mode="list,form"
+                           context="{'default_original_part_id': tdb_eco_default_part_id}"
                            readonly="not active or plm_state in ['done', 'cancel'] or not tdb_can_manage_plm_activity">
-                        <list editable="bottom">
+                        <list>
                             <field name="kind"/>
-                            <field name="original_part_id" invisible="kind != 'part'" required="kind == 'part'"
-                                   options="{'no_create': True}" domain="[('engineering_code', '!=', False)]"/>
-                            <field name="original_document_id" invisible="kind != 'document'" required="kind == 'document'"
-                                   options="{'no_create': True}" domain="[('is_plm', '=', True)]"/>
+                            <field name="original_name"/>
                             <field name="original_revision" string="Original Rev."/>
-                            <field name="original_code" column_invisible="True"/>
-                            <field name="replacement_part_id" invisible="kind != 'part'"
-                                   options="{'no_create': True}" domain="[('engineering_code', '=', original_code), ('engineering_revision', '&gt;', original_revision)]"/>
-                            <field name="replacement_document_id" invisible="kind != 'document'"
-                                   options="{'no_create': True}" domain="[('is_plm', '=', True), ('engineering_code', '=', original_code), ('engineering_revision', '&gt;', original_revision)]"/>
+                            <field name="replacement_name"/>
                             <field name="replacement_revision" string="New Rev."/>
                             <field name="replacement_status" string="New Status"/>
                             <field name="release_required"/>
                         </list>
+                        <form string="Affected Revision">
+                            <group>
+                                <field name="kind"/>
+                                <field name="original_code" invisible="1"/>
+                                <field name="original_revision" string="Original Rev."/>
+                                <field name="original_part_id" invisible="kind != 'part'" required="kind == 'part'"
+                                       options="{'no_create': True}" domain="[('engineering_code', '!=', False)]"/>
+                                <field name="replacement_part_id" invisible="kind != 'part'"
+                                       options="{'no_create': True}" domain="[('engineering_code', '=', original_code), ('engineering_revision', '&gt;', original_revision)]"/>
+                                <field name="original_document_id" invisible="kind != 'document'" required="kind == 'document'"
+                                       options="{'no_create': True}" domain="[('is_plm', '=', True)]"/>
+                                <field name="replacement_document_id" invisible="kind != 'document'"
+                                       options="{'no_create': True}" domain="[('is_plm', '=', True), ('engineering_code', '=', original_code), ('engineering_revision', '&gt;', original_revision)]"/>
+                                <field name="replacement_revision" string="New Rev."/>
+                                <field name="replacement_status" string="New Status"/>
+                                <field name="release_required"/>
+                            </group>
+                        </form>
                     </field>
                 </div>
             </xpath>

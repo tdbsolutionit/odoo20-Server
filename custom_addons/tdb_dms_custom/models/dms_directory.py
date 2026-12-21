@@ -10,6 +10,11 @@ except ImportError:
 class DmsDirectory(models.Model):
     _inherit = "dms.directory"
 
+    is_project_folder = fields.Boolean(
+        string="Là thư mục dự án",
+        help="Hiển thị cây thư mục riêng khi chọn thư mục này trong dạng danh sách.",
+    )
+
     is_recycle_bin = fields.Boolean(
         string="Là Thùng Rác (Recycle Bin)",
         default=False,
@@ -76,6 +81,34 @@ class DmsDirectory(models.Model):
                 return True
             curr = curr.parent_id
         return False
+
+    def _can_upload_to_directory(self):
+        """Apply the upload permission check to the destination directory."""
+        self.ensure_one()
+        user = self.env.user
+        if (self.env.su or user._is_admin()
+                or user.has_group("base.group_system")
+                or user.has_group("dms.group_dms_manager")):
+            return True
+        if self._is_user_leader(user) or self.permission_create:
+            return True
+        return bool(self.sudo().search([
+            ("id", "=", self.id),
+            ("id", "in", self._get_access_groups_query("create")),
+        ], limit=1))
+
+    def _can_create_file_here(self):
+        """Check file creation in this folder, rather than creating a folder under its parent."""
+        self.ensure_one()
+        if self.env.su:
+            return True
+        if self.storage_id_save_type == "attachment" and self.storage_id_inherit_access_from_parent_record:
+            model = self.env.get(self.res_model)
+            return bool(model is not None and model.browse(self.res_id).has_access("create"))
+        return bool(self.sudo().search([
+            ("id", "=", self.id),
+            ("id", "in", self._get_access_groups_query("create")),
+        ], limit=1))
 
     @api.depends("leader_ids", "parent_id")
     def _compute_can_manage_directory(self):

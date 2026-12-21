@@ -55,8 +55,7 @@ class TestSelectiveReview(TransactionCase):
 
     def test_eco_can_release_only_the_replacement_document(self):
         part, original_doc = self.part('ECO-CAD-ONLY', self.admin)
-        part.action_confirm()
-        part.with_user(self.admin).action_tdb_approve()
+        part.with_user(self.admin).action_confirm()
         eco = part.with_user(self.manager).activity_schedule(
             'activity_validation.mail_activity_change_request', user_id=self.manager.id)
         eco.action_in_progress()
@@ -64,8 +63,8 @@ class TestSelectiveReview(TransactionCase):
         doc_id, revision = original_doc.NewRevision(original_doc.id)
         replacement = self.env['ir.attachment'].browse(doc_id)
         self.assertEqual(revision, 1)
-        self.env['tdb.plm.eco.revision'].with_user(self.manager).create({
-            'eco_id': eco.id, 'kind': 'document', 'original_document_id': original_doc.id,
+        eco.tdb_eco_revision_ids.write({
+            'kind': 'document', 'original_part_id': False, 'original_document_id': original_doc.id,
             'replacement_document_id': replacement.id,
         })
         with self.assertRaisesRegex(UserError, 'ECO-CAD-ONLY.*rev 1'), self.cr.savepoint():
@@ -73,16 +72,16 @@ class TestSelectiveReview(TransactionCase):
         replacement.with_user(self.engineer).tdb_reviewer_id = self.admin
         replacement.with_user(self.engineer).action_confirm()
         replacement.with_user(self.admin).action_tdb_approve()
+        part_state_before_eco_close = part.engineering_state
         eco.action_to_done()
         self.assertFalse(eco.active)
         self.assertEqual(eco.plm_state, 'done')
         self.assertEqual(part.engineering_revision, 0)
-        self.assertEqual(part.engineering_state, 'released')
+        self.assertEqual(part.engineering_state, part_state_before_eco_close)
 
     def test_eco_waits_for_exact_part_and_cad_replacements(self):
         original_part, original_doc = self.part('ECO-SCOPE', self.admin)
-        original_part.action_confirm()
-        original_part.with_user(self.admin).action_tdb_approve()
+        original_part.with_user(self.admin).action_confirm()
         part_id, _ = original_part.NewRevision()
         doc_id, _ = original_doc.NewRevision(original_doc.id)
         part = self.env['product.product'].browse(part_id)
@@ -95,6 +94,7 @@ class TestSelectiveReview(TransactionCase):
         view = eco.get_view(self.env.ref('mail.mail_activity_view_form_popup').id, 'form')
         create_button, = etree.fromstring(view['arch']).xpath("//field[@name='eco_child_ids']/list/control/create")
         self.assertEqual(create_button.get('string'), 'Add a line')
+        eco.tdb_eco_revision_ids.unlink()
         with self.assertRaisesRegex(UserError, 'Add the affected revisions'), self.cr.savepoint():
             eco.action_to_done()
         Line = self.env['tdb.plm.eco.revision'].with_user(self.manager)

@@ -1,3 +1,4 @@
+import json
 from http.cookies import SimpleCookie
 from unittest.mock import patch
 
@@ -69,6 +70,100 @@ class TestPlmHttpRegressions(HttpCase):
         self.authenticate(self.outsider.login, self.outsider.login)
         response = self.url_open(f"/plm/history/download/{snapshots[0].id}")
         self.assertEqual(response.status_code, 404)
+
+    def _authenticate_cad_upload(self):
+        response = self.url_open(
+            "/plm_document_upload/login",
+            data={"db": self.env.cr.dbname, "login": self.owner.login, "password": self.owner.login},
+            headers={"Connection": "close"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def _cad_upload(self, document, content):
+        response = self.url_open(
+            "/plm_document_upload/upload",
+            data={"doc_id": str(document.id), "filename": document.name},
+            files={"mod_file": (document.name, content)},
+            headers={"Connection": "close"},
+        )
+        self.env.invalidate_all()
+        return response
+
+    def test_cad_upload_snapshots_saved_bytes_and_deduplicates_checkin(self):
+        document = self.document.env["ir.attachment"].create({
+            "name": "DEV-FIRST-UPLOAD.SLDPRT",
+            "engineering_code": "DEV-FIRST-UPLOAD",
+            "document_type": "3d",
+            "is_plm": True,
+            "plm_access_id": self.document.plm_access_id.id,
+        })
+        document.action_web_checkout()
+        self._authenticate_cad_upload()
+
+        for content in (b"AAA", b"AAA", b"BBBB"):
+            response = self._cad_upload(document, content)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(bytes(document.raw), content)
+
+        snapshots = document.history_ids.sorted("version_number")
+        self.assertEqual(snapshots.mapped("version_number"), [1, 2])
+        self.assertEqual(snapshots.mapped("file_size"), [3, 4])
+        self.assertEqual(snapshots.mapped("user_id"), self.owner)
+        self.assertEqual([row.get_raw_data() for row in snapshots], [b"AAA", b"BBBB"])
+        document.action_web_checkin()
+        self.assertEqual(document.history_ids.sorted("version_number"), snapshots)
+
+    def test_cad_upload_preserves_unsnapshotted_file_and_rolls_back_on_error(self):
+        document = self.document
+        document.action_web_checkout()
+        self._authenticate_cad_upload()
+
+        with patch.object(type(document), "update_component_preview", side_effect=RuntimeError("QA upload failure")):
+            response = self._cad_upload(document, b"BBBB")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(bytes(document.raw), b"AAA")
+        self.assertFalse(document.history_ids)
+
+        response = self._cad_upload(document, b"BBBB")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(bytes(document.raw), b"BBBB")
+        snapshots = document.history_ids.sorted("version_number")
+        self.assertEqual([row.get_raw_data() for row in snapshots], [b"AAA", b"BBBB"])
+
+    def test_cad_drawing_upload_and_checkin_preserve_the_model_and_link(self):
+        model = self.document
+        drawing = model.env["ir.attachment"].create({
+            "name": "DEV-DRAWING.SLDDRW",
+            "engineering_code": "DEV-DRAWING",
+            "document_type": "2d",
+            "is_plm": True,
+            "plm_access_id": model.plm_access_id.id,
+        })
+        model.add_child_reference(drawing, link_kind="LyTree")
+        drawing.action_web_checkout()
+        self._authenticate_cad_upload()
+
+        content = b"QA drawing content"
+        response = self._cad_upload(drawing, content)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(bytes(drawing.raw), content)
+        snapshot, = drawing.history_ids
+        self.assertEqual(snapshot.user_id, self.owner)
+        self.assertEqual(snapshot.get_raw_data(), content)
+        self.assertTrue(drawing._plm_checkouts())
+
+        payload = json.dumps({"to_check_in": [{"id": drawing.id, "checked": True}]})
+        result = self.xmlrpc_object.execute_kw(
+            self.env.cr.dbname, self.owner.id, self.owner.login,
+            "ir.attachment", "CheckIn2", [[payload]],
+        )
+        self.env.invalidate_all()
+        self.assertEqual(result, [payload])
+        self.assertFalse(drawing._plm_checkouts())
+        self.assertEqual(drawing.history_ids, snapshot)
+        self.assertEqual(model.drawing_relation_ids.child_id, drawing)
+        self.assertEqual(bytes(model.raw), b"AAA")
+        self.assertFalse(model.history_ids)
 
     def test_invalid_cad_login_does_not_issue_a_cookie(self):
         url = "/plm_document_upload/login"

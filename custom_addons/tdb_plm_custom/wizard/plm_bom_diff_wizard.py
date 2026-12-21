@@ -159,6 +159,7 @@ class PlmBomDiffLine(models.TransientModel):
     wizard_id = fields.Many2one("plm.bom.diff.wizard", ondelete="cascade", index=True)
     product_id = fields.Many2one("product.product", string="Linh kiện", readonly=True)
     product_code = fields.Char(string="Mã linh kiện", readonly=True)
+    engineering_revision = fields.Integer(related="product_id.engineering_revision", string="Phiên bản")
     product_name = fields.Char(string="Tên linh kiện", readonly=True)
     state = fields.Selection(
         [

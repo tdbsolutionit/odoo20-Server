@@ -19,6 +19,74 @@ class ProductProduct(models.Model):
     engineering_material = fields.Char(string="CAD Raw Material")
     engineering_surface = fields.Char(string="CAD Surface Finishing")
 
+    def open_related_revisions(self):
+        action = super().open_related_revisions()
+        if action.get("name") == "Products":
+            action["name"] = _("Products")
+        return action
+
+    def open_template(self):
+        action = super().open_template()
+        if action.get("name") == "Products":
+            action["name"] = _("Products")
+        return action
+
+    has_cad_assembly = fields.Boolean(compute="_compute_has_cad_assembly")
+
+    @api.depends("engineering_revision", "linkeddocuments.name", "linkeddocuments.is_plm",
+                 "linkeddocuments.engineering_revision")
+    def _compute_has_cad_assembly(self):
+        for product in self:
+            product.has_cad_assembly = any(
+                document.is_solidworks_assembly and document.engineering_revision == product.engineering_revision
+                for document in product.linkeddocuments
+            )
+
+    def action_create_manufacturing_bom(self):
+        self.ensure_one()
+        self.check_access("read")
+        if not self.has_cad_assembly:
+            raise UserError(_("Open a component revision linked to a SolidWorks assembly."))
+        if not hasattr(self, "_create_normalBom"):
+            raise UserError(_("Install PLM Engineering BOM to create a Manufacturing BoM from CAD."))
+
+        self.product_tmpl_id.lock_for_update()
+        Bom = self.env["mrp.bom"]
+        domain = [("product_tmpl_id", "=", self.product_tmpl_id.id)]
+        normal_domain = domain + [("type", "=", "normal")]
+        normal_boms = Bom.search(normal_domain)
+        manufacturing_boms = normal_boms.filtered(lambda bom: not bom.product_id or bom.product_id == self)
+        if not manufacturing_boms:
+            if normal_boms:
+                raise UserError(_("This product template already has a Manufacturing BoM for another variant."))
+            engineering_boms = Bom.search(domain + [("type", "=", "ebom")])
+            if (len(engineering_boms) != 1 or not engineering_boms.bom_line_ids
+                    or (engineering_boms.product_id and engineering_boms.product_id != self)):
+                raise UserError(_(
+                    "%(part)s Rev %(revision)s needs one Engineering BoM with components for this variant. "
+                    "Save the assembly with its components loaded in SolidWorks, then verify its Engineering BoM.",
+                    part=self.engineering_code or self.display_name, revision=self.engineering_revision,
+                ))
+
+            self.action_create_normalBom_WF()
+            manufacturing_boms = Bom.search(normal_domain + [("product_id", "=", self.id)])
+            if not manufacturing_boms:
+                raise UserError(_("No Manufacturing BoM was created. Check the assembly's Engineering BoM."))
+            # Force a retry if another request locked the template using an older snapshot.
+            self.env.cr.execute(
+                "UPDATE product_template SET write_date = write_date WHERE id = %s",
+                [self.product_tmpl_id.id],
+            )
+
+        return {
+            "type": "ir.actions.act_window",
+            "name": _("Manufacturing BoM"),
+            "res_model": "mrp.bom",
+            "view_mode": "form" if len(manufacturing_boms) == 1 else "list,form",
+            "res_id": manufacturing_boms.id if len(manufacturing_boms) == 1 else False,
+            "domain": [("id", "in", manufacturing_boms.ids)],
+        }
+
     def _check_cad_access_token(self):
         """Kiểm tra token thiết bị CAD tại tầng ORM:
         Chặn tuyệt đối mọi thao tác tạo/sửa linh kiện từ CAD Client nếu token bị thu hồi hoặc hết hạn 180 ngày.

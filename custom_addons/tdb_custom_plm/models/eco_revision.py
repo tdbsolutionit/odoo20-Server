@@ -18,6 +18,7 @@ class EcoActivity(models.Model):
     tdb_eco_revision_ids = fields.One2many(
         'tdb.plm.eco.revision', 'eco_id', string='Affected Revisions', copy=False,
     )
+    tdb_eco_default_part_id = fields.Many2one('product.product', compute='_compute_tdb_eco_default_part_id')
     tdb_is_eco_order = fields.Boolean(compute='_compute_tdb_is_eco_order')
     tdb_form_only_done = fields.Boolean(compute='_compute_tdb_form_only_done')
     tdb_can_finish_eco_activity = fields.Boolean(compute='_compute_tdb_can_finish_eco_activity')
@@ -25,6 +26,17 @@ class EcoActivity(models.Model):
     tdb_can_manage_plm_activity = fields.Boolean(compute='_compute_tdb_plm_action_access')
     tdb_can_start_plm_activity = fields.Boolean(compute='_compute_tdb_plm_action_access')
     tdb_can_edit_plm_activity = fields.Boolean(compute='_compute_tdb_plm_action_access')
+
+    @api.depends('res_model', 'res_id', 'tdb_eco_revision_ids')
+    @api.depends_context('uid', 'company')
+    def _compute_tdb_eco_default_part_id(self):
+        Part = self.env['product.product']
+        for activity in self:
+            activity.tdb_eco_default_part_id = False
+            if activity.res_model == 'product.product' and not activity.tdb_eco_revision_ids:
+                part = Part.browse(activity.res_id).exists()
+                if part and part.has_access('read') and part.engineering_code:
+                    activity.tdb_eco_default_part_id = part
 
     def _tdb_plm_parent(self):
         self.ensure_one()
@@ -244,9 +256,30 @@ class EcoActivity(models.Model):
         self._tdb_check_manage_plm()
         return super().action_to_draft()
 
+    def _tdb_open_change_order(self):
+        self.ensure_one()
+        action = self.env['ir.actions.actions']._for_xml_id('tdb_custom_plm.action_plm_change_order')
+        action['res_id'] = self.id
+        return action
+
     def action_to_eco(self):
         self._tdb_check_manage_plm()
-        return super().action_to_eco()
+        self.lock_for_update(allow_referencing=True)
+        new_orders = self.filtered(lambda activity: activity.active and not activity.is_eco)
+        result = super().action_to_eco()
+        revision_values = [
+            {'eco_id': order.id, 'kind': 'part', 'original_part_id': order.tdb_eco_default_part_id.id}
+            for order in new_orders.filtered('tdb_is_eco_order')
+            if order.tdb_eco_default_part_id
+        ]
+        if revision_values:
+            revisions = self.env['tdb.plm.eco.revision'].create(revision_values)
+            if self.env['mrp.bom'].has_access('read') and self.env['mrp.bom.line'].has_access('read'):
+                for order in revisions.eco_id:
+                    order._tdb_refresh_bom_impact()
+        if len(self) == 1 and self.tdb_is_eco_order:
+            return self._tdb_open_change_order()
+        return result
 
     def action_to_exception(self):
         self._tdb_check_manage_plm()
@@ -298,6 +331,8 @@ class EcoRevision(models.Model):
     original_document_id = fields.Many2one('ir.attachment', string='Original Document', ondelete='restrict')
     replacement_document_id = fields.Many2one('ir.attachment', string='Replacement Document', ondelete='restrict')
     release_required = fields.Boolean(string='Release Required', default=True)
+    original_name = fields.Char(string='Original', compute='_compute_revision_info')
+    replacement_name = fields.Char(string='Replacement', compute='_compute_revision_info')
     original_code = fields.Char(compute='_compute_revision_info')
     original_revision = fields.Integer(compute='_compute_revision_info')
     replacement_revision = fields.Integer(compute='_compute_revision_info')
@@ -318,12 +353,16 @@ class EcoRevision(models.Model):
         return self.original_document_id, self.replacement_document_id
 
     @api.depends('kind', 'original_part_id.engineering_code', 'original_document_id.engineering_code',
+                 'original_part_id.display_name', 'original_document_id.display_name',
+                 'replacement_part_id.display_name', 'replacement_document_id.display_name',
                  'original_part_id.engineering_revision', 'original_document_id.engineering_revision',
                  'replacement_part_id.engineering_revision', 'replacement_document_id.engineering_revision',
                  'replacement_part_id.engineering_state', 'replacement_document_id.engineering_state')
     def _compute_revision_info(self):
         for line in self:
             original, replacement = line._revision_pair()
+            line.original_name = original.display_name
+            line.replacement_name = replacement.display_name
             line.original_code = original.engineering_code
             line.original_revision = original.engineering_revision
             line.replacement_revision = replacement.engineering_revision
