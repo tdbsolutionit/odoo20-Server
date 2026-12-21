@@ -4,11 +4,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from odoo.exceptions import UserError
+from odoo.service.model import call_kw
 from odoo.tests.common import TransactionCase
 
 
 class TestReview(TransactionCase):
-    def sync(self, *hours):
+    def sync(self, *hours, via_cron=False):
         mac = "02:00:00:00:00:01"
         config = {
             "D2000_HOST": "device.invalid",
@@ -28,7 +29,14 @@ class TestReview(TransactionCase):
                 )
                 for hour in hours
             ]
-            self.env["tdb.d2000.log"].action_sync()
+            admin = self.env.ref("base.user_admin")
+            if via_cron:
+                cron = self.env.ref("hr_attendance_ronald_jack.cron_read")
+                cron.ir_actions_server_id.with_user(admin).run()
+            else:
+                call_kw(
+                    self.env["tdb.d2000.log"].with_user(admin), "action_sync", [[]], {}
+                )
             connection.disconnect.assert_called_once()
         day = self.env["tdb.d2000.day"].search([])
         day.ensure_one()
@@ -111,3 +119,11 @@ class TestReview(TransactionCase):
                 for value in config.values():
                     self.assertNotIn(value, str(caught.exception))
                 self.assertFalse(sdk.call_args.kwargs["verbose"])
+
+    def test_scheduled_action_read_only(self):
+        day = self.sync(8, 17, via_cron=True)
+        self.assertFalse(day.attendance_id)
+        logs = self.env["tdb.d2000.log"].with_user(self.env.ref("base.user_admin"))
+        self.assertFalse(logs.has_access("write"))
+        self.sync(8, 17)
+        self.assertEqual(logs.search_count([]), 2)
