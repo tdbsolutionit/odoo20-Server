@@ -1,4 +1,3 @@
-import os
 import unicodedata
 from datetime import datetime
 
@@ -6,6 +5,7 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from .logic import OFFSET, prepare, summarize
+from .terminal import connection, device_lock, roster
 
 
 def normalized(name):
@@ -52,7 +52,6 @@ class Mapping(models.Model):
             row.state = "linked" if row.employee_id else "pending"
 
     def action_sync_users(self):
-        lock(self.env)
         company = self.env.company
         names = self.env["tdb.d2000.log"]._read_device(users_only=True)
         current = {m.code: m for m in self.search([])}
@@ -147,72 +146,25 @@ class Log(models.Model):
             row.linked = bool(row.employee_id)
 
     def _read_device(self, users_only=False):
+        device_lock(self.env)
         lock(self.env)
-        from zk import ZK
-
-        company = self.env.company
-        if any(
-            self.env[model].sudo().search_count([("company_id", "!=", company.id)])
-            for model in ("tdb.d2000.log", "tdb.d2000.mapping")
-        ):
-            raise UserError("Hãy chọn công ty đã dùng trong lần tải đầu.")
-        host = os.environ.get("D2000_HOST", "").strip()
-        mac = os.environ.get("D2000_MAC", "").strip().upper()
-        key = os.environ.get("D2000_COMM_KEY", "")
-        if not host or not mac or not key.isascii() or not key.isdigit():
-            raise UserError(
-                "Hãy cấu hình D2000_HOST, D2000_MAC và D2000_COMM_KEY trên máy chủ."
-            )
-        # Never chain an SDK error into an RPC response or scheduled job log.
-        logs = None
-        problem = "Không đọc được D2000. Kiểm tra kết nối và cấu hình trên máy chủ."
-        try:
-            device = ZK(
-                host,
-                port=4370,
-                timeout=15,
-                password=int(key),
-                ommit_ping=True,
-                verbose=False,
-            )
-            device.helper.test_tcp = lambda: 0
-            c = device.connect()
-            try:
-                if c.get_mac().upper() != mac:
-                    problem = "Thiết bị không khớp cấu hình đã đăng ký."
-                elif users_only:
-                    users = c.get_users()
-                    roster = {
-                        str(u.user_id).strip(): (u.name or "").strip() for u in users
-                    }
-                    if (
-                        len(roster) == len(users) == c.users
-                        and roster
-                        and "" not in roster
-                    ):
-                        logs = roster
-                    else:
-                        problem = "Danh sách trống, thiếu hoặc trùng mã. Không thay đổi dữ liệu."
-                else:
-                    rows = [
-                        (str(r.user_id), r.timestamp.isoformat(), r.status, r.punch)
-                        for r in c.get_attendance()
-                    ]
-                    if len(rows) == c.records and rows:
-                        logs = list(prepare(rows))
-                    else:
-                        problem = "Dữ liệu trống hoặc chưa đủ, hãy thử lại."
-            finally:
-                c.disconnect()
-        except Exception:  # noqa: BLE001 - Never expose SDK exceptions with device credentials.
-            logs = None
-        if logs is None:
-            raise UserError(problem)
-        return logs
+        with connection(self.env) as c:
+            if users_only:
+                return {
+                    str(u.user_id).strip(): (u.name or "").strip() for u in roster(c)
+                }
+            rows = [
+                (str(r.user_id), r.timestamp.isoformat(), r.status, r.punch)
+                for r in c.get_attendance()
+            ]
+            if len(rows) != c.records:
+                raise UserError("Dữ liệu chưa đủ, hãy thử lại.")
+            return list(prepare(rows))
 
     def action_sync(self):
         logs = self._read_device()
         company = self.env.company
+        self.env["tdb.d2000.operation"]._heartbeat()
         known = set(self.search([]).mapped("token"))
         new = [dict(r, company_id=company.id) for r in logs if r["token"] not in known]
         if new:
@@ -326,7 +278,7 @@ class Review(models.TransientModel):
                 )
             names.add(key)
             pending.append({"name": name, "company_id": self.env.company.id})
-        employees = Employee.create(pending)
+        employees = Employee.with_context(d2000_from_device=True).create(pending)
         for line, emp in zip(lines, employees):
             line.mapping_id.employee_id = emp
         return {"type": "ir.actions.client", "tag": "reload"}
