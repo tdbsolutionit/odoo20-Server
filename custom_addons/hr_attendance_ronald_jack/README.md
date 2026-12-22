@@ -33,3 +33,7 @@ Khi nâng cấp, sao lưu cơ sở dữ liệu và filestore, sau đó nâng c�
 - Với người mới, chọn Tạo nhân viên trên một dòng hoặc chọn nhiều dòng chưa liên kết rồi bấm Xem lại và tạo nhân viên. Sửa tên viết tắt thành họ tên đúng, loại tài khoản thử nghiệm khỏi lựa chọn. Bấm Hủy để quay lại hoặc Xác nhận tạo và liên kết để tạo hồ sơ. Cần quyền tạo nhân viên. Không tạo tài khoản đăng nhập hay tự duyệt công.
 - Trùng tên sau khi bỏ dấu, khoảng trắng và khác biệt hoa thường sẽ chặn cả lô, kể cả khi hồ sơ cũ đã lưu trữ. Nếu hai người thực sự trùng tên, tạo hồ sơ riêng trong Nhân viên rồi liên kết thủ công. Tên viết tắt khác họ tên đầy đủ vẫn cần đối chiếu bằng tay.
 - Tên trên máy trong Lượt gốc và Duyệt bảng công là tên gần nhất đã tải cho mã đó. Nếu mã từng được dùng cho người khác, cần kiểm tra lịch sử trước khi duyệt.
+
+## Gửi nhân viên và nhận sự kiện (20.0.1.2.0)
+
+Xem [hướng dẫn Windows, điều kiện cấp mã và đăng ký tại máy](WINDOWS.md). Chế độ tự gửi hồ sơ mới và đăng ký từ xa mặc định tắt.
