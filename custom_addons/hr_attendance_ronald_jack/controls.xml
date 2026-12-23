@@ -1,0 +1,36 @@
+<odoo>
+ <record id="controls_form" model="ir.ui.view">
+  <field name="name">tdb.d2000.control.form</field>
+  <field name="model">tdb.d2000.control</field>
+  <field name="arch" type="xml">
+   <form string="Cài đặt máy D2000">
+    <header>
+     <button name="action_read" type="object" string="Đọc thông số" class="btn-primary"/>
+     <button name="action_sync_time" type="object" string="Đồng bộ giờ" confirm="Đặt đồng hồ máy thật theo giờ Việt Nam của máy chủ?"/>
+     <button name="action_restart" type="object" string="Khởi động lại" confirm="D2000 sẽ tạm ngừng nhận chấm công. Tiếp tục?"/>
+    </header>
+    <sheet>
+     <group><field name="company_id" readonly="1"/><field name="clock"/><field name="result"/></group>
+     <p>Để trống giá trị mới cho các dòng chỉ xem. Chỉ ghi khi đã biết mã trên firmware. AlarmReRec ảnh hưởng việc lưu lượt chấm. DtFmt dùng mã định dạng trên thiết bị.</p>
+     <field name="lines" nolabel="1">
+      <list editable="bottom" create="0" delete="0" limit="100">
+       <field name="section" readonly="1"/><field name="label" readonly="1"/><field name="option" readonly="1"/>
+       <field name="shown" readonly="1"/><field name="interval" readonly="1"/>
+       <field name="proposed" readonly="not interval"/>
+       <button type="object" name="action_apply" string="Ghi vào máy" invisible="not interval or not proposed" confirm="Xác nhận thay đổi thông số này trên D2000 thật?"/>
+      </list>
+     </field>
+    </sheet>
+   </form>
+  </field>
+ </record>
+ <record id="open_controls" model="ir.actions.act_window">
+  <field name="name">Cài đặt máy D2000</field><field name="res_model">tdb.d2000.control</field><field name="view_mode">form</field>
+ </record>
+ <menuitem id="menu_controls" parent="root" action="open_controls" name="Cài đặt máy" groups="base.group_system" sequence="65"/>
+ <record id="reports" model="ir.actions.act_window">
+  <field name="name">Phân tích lượt chấm</field><field name="res_model">tdb.d2000.day</field><field name="view_mode">pivot,graph,list</field>
+  <field name="context">{'pivot_measures':['total'],'pivot_row_groupby':['employee_id'],'pivot_column_groupby':['day:month']}</field>
+ </record>
+ <menuitem id="menu_reports" parent="root" name="Phân tích lượt chấm" groups="base.group_system,group_manager" action="reports" sequence="55"/>
+</odoo>

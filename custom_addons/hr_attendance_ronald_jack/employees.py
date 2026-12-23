@@ -11,11 +11,13 @@ from .terminal import (
     device_lock,
     provision,
     require_admin,
+    require_operator,
     roster,
     verify,
 )
 
 ADMIN = "base.group_system"
+OPERATOR = ADMIN + ",hr_attendance_ronald_jack.group_hr"
 JOB = "tdb.d2000.operation"
 MAP = "tdb.d2000.mapping"
 PREFIX = "hr_attendance_ronald_jack."
@@ -40,20 +42,20 @@ class Employee(models.Model):
     _inherit = "hr.employee"
 
     d2000_alias = fields.Char(
-        string="Tên gửi lên máy", size=24, groups=ADMIN, copy=False
+        string="Tên gửi lên máy", size=24, groups=OPERATOR, copy=False
     )
-    d2000_links = fields.One2many(MAP, "employee_id", groups=ADMIN)
-    d2000_code = fields.Char(compute="_device_status", groups=ADMIN, string="Mã máy")
+    d2000_links = fields.One2many(MAP, "employee_id", groups=OPERATOR)
+    d2000_code = fields.Char(compute="_device_status", groups=OPERATOR, string="Mã máy")
     d2000_name = fields.Char(
-        compute="_device_status", groups=ADMIN, string="Tên đọc từ máy"
+        compute="_device_status", groups=OPERATOR, string="Tên đọc từ máy"
     )
     d2000_state = fields.Char(
-        compute="_device_status", groups=ADMIN, string="Trạng thái"
+        compute="_device_status", groups=OPERATOR, string="Trạng thái"
     )
     d2000_finger = fields.Datetime(
-        compute="_device_status", groups=ADMIN, string="Máy xác nhận đăng ký lúc"
+        compute="_device_status", groups=OPERATOR, string="Máy xác nhận đăng ký lúc"
     )
-    d2000_managed = fields.Boolean(compute="_device_status", groups=ADMIN)
+    d2000_managed = fields.Boolean(compute="_device_status", groups=OPERATOR)
 
     @api.depends(
         "d2000_links.present",
@@ -85,7 +87,7 @@ class Employee(models.Model):
         return employees
 
     def _enqueue(self, kind, automatic=False):
-        require_admin(self.env)
+        require_operator(self.env)
         self.check_access("write")
         if not self or any(
             not e.active or e.company_id != self.env.company for e in self
@@ -122,7 +124,7 @@ class Employee(models.Model):
         )
 
     def action_d2000_send(self):
-        lock(self.env)
+        lock(self.env, operator=True)
         return self._enqueue("create")
 
     def action_d2000_rename(self):
@@ -137,14 +139,14 @@ class Employee(models.Model):
 
     def action_d2000_enroll(self):
         self.ensure_one()
-        require_admin(self.env)
+        require_operator(self.env)
         self.check_access("write")
         if os.getenv("D2000_ALLOW_ENROLL") != "1":
             raise UserError(
                 "Chưa bật đăng ký từ xa trên máy chủ. Có thể đăng ký trực tiếp tại D2000."
             )
         device_lock(self.env)
-        lock(self.env)
+        lock(self.env, operator=True)
         link = self.d2000_links
         if (
             not self.active
@@ -184,10 +186,10 @@ class Company(models.Model):
         string="Tự gửi nhân viên mới xuống D2000", groups=ADMIN, copy=False
     )
     d2000_last = fields.Datetime(
-        string="Đọc lịch sử thành công", readonly=True, groups=ADMIN, copy=False
+        string="Đọc lịch sử thành công", readonly=True, groups=OPERATOR, copy=False
     )
     d2000_live = fields.Datetime(
-        string="Tín hiệu bộ lắng nghe", readonly=True, groups=ADMIN, copy=False
+        string="Tín hiệu bộ lắng nghe", readonly=True, groups=OPERATOR, copy=False
     )
 
 
@@ -355,7 +357,7 @@ class Dashboard(models.TransientModel):
     )
     auto = fields.Boolean(
         string="Tự gửi nhân viên tạo mới",
-        default=lambda self: self.env.company.d2000_auto,
+        groups=ADMIN, default=lambda self: self.env.company.d2000_auto if self.env.is_system() else False,
     )
     last_sync = fields.Datetime(related="company_id.d2000_last")
     live = fields.Datetime(related="company_id.d2000_live")

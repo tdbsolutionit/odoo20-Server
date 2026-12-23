@@ -1,12 +1,22 @@
 id,name,model_id,group_id/id,operation,domain
 access_day,D2000 day,tdb.d2000.day,base.group_system,r,
-company_day,D2000 company day,tdb.d2000.day,,crud,"[('company_id','in',company_ids)]"
+company_day,D2000 company day,tdb.d2000.day,base.group_system,r,"[('company_id','in',company_ids)]"
 access_log,D2000 log,tdb.d2000.log,base.group_system,r,
-company_log,D2000 company log,tdb.d2000.log,,crud,"[('company_id','in',company_ids)]"
+company_log,D2000 company log,tdb.d2000.log,base.group_system,r,"[('company_id','in',company_ids)]"
 access_mapping,D2000 mapping,tdb.d2000.mapping,base.group_system,ru,
-company_mapping,D2000 company mapping,tdb.d2000.mapping,,crud,"[('company_id','in',company_ids)]"
+company_mapping,D2000 company mapping,tdb.d2000.mapping,base.group_system,r,"[('company_id','in',company_ids)]"
 review,D2000 review,tdb.d2000.review,base.group_system,crud,
 review_line,D2000 review line,tdb.d2000.review.line,base.group_system,crud,
 operations,D2000 operations,tdb.d2000.operation,base.group_system,r,
-company_operations,D2000 operations by company,tdb.d2000.operation,,crud,"[('company_id','in',company_ids)]"
+company_operations,D2000 operations by company,tdb.d2000.operation,base.group_system,r,"[('company_id','in',company_ids)]"
 panel,D2000 dashboard,tdb.d2000.panel,base.group_system,crud,
+access_device_control,Device control,tdb.d2000.control,base.group_system,crud,
+access_device_setting,Device setting,tdb.d2000.setting,base.group_system,crud,
+operator_log,Operator log,tdb.d2000.log,hr_attendance_ronald_jack.group_hr,r,"[('company_id','in',company_ids)]"
+operator_mapping,Operator mapping,tdb.d2000.mapping,hr_attendance_ronald_jack.group_hr,r,"[('company_id','in',company_ids)]"
+operator_day,Operator day,tdb.d2000.day,hr_attendance_ronald_jack.group_hr,r,"[('company_id','in',company_ids)]"
+operator_jobs,Operator operations,tdb.d2000.operation,hr_attendance_ronald_jack.group_hr,r,"[('company_id','in',company_ids)]"
+operator_dashboard,Operator dashboard,tdb.d2000.panel,hr_attendance_ronald_jack.group_hr,crud,
+access_portal,Chấm công web,tdb.d2000.portal,hr_attendance_ronald_jack.group_hr,crud,
+access_portal_admin,Chấm công web admin,tdb.d2000.portal,base.group_system,crud,
+cleanup_admin,Dọn dữ liệu D2000,tdb.d2000.cleanup,base.group_system,crud,

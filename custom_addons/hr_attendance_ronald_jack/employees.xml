@@ -5,7 +5,7 @@
     <field name="inherit_id" ref="hr.view_employee_form"/>
     <field name="arch" type="xml">
       <xpath expr="//notebook" position="inside">
-        <page string="Máy chấm công" name="d2000" groups="base.group_system">
+        <page string="Máy chấm công" name="d2000" groups="base.group_system,hr_attendance_ronald_jack.group_hr">
           <group string="Ronald Jack D2000">
             <group>
               <field name="d2000_alias" placeholder="Để trống để dùng tên nhân viên bỏ dấu"/>
@@ -20,8 +20,8 @@
           </group>
           <p>Đối chiếu danh sách trên máy trước khi cấp mã mới. Nếu người này đã có mã, hãy liên kết trong Chấm công D2000.</p>
           <button name="action_d2000_check" type="object" string="Kiểm tra trên máy" invisible="not id"/>
-          <button groups="base.group_system" name="action_d2000_send" type="object" string="Gửi xuống D2000" class="btn-primary" invisible="not id or d2000_code" confirm="Xếp hàng tạo tài khoản thường mới trên máy?"/>
-          <button name="action_d2000_rename" type="object" string="Gửi tên mới" invisible="not d2000_managed" confirm="Cập nhật tên trên máy cho đúng nhân viên này?"/>
+          <button groups="base.group_system,hr_attendance_ronald_jack.group_hr" name="action_d2000_send" type="object" string="Gửi xuống D2000" class="btn-primary" invisible="not id or d2000_code" confirm="Xếp hàng tạo tài khoản thường mới trên máy?"/>
+          <button groups="base.group_system" name="action_d2000_rename" type="object" string="Gửi tên mới" invisible="not d2000_managed" confirm="Cập nhật tên trên máy cho đúng nhân viên này?"/>
           <button name="action_d2000_enroll" type="object" string="Đăng ký vân tay lần đầu" invisible="not d2000_managed or d2000_finger" confirm="Chỉ tiếp tục khi đúng nhân viên đang đứng tại máy, vị trí ngón 0 chưa dùng và không ai khác đang chấm công. Bắt đầu đăng ký?"/>
         </page>
       </xpath>
@@ -34,7 +34,7 @@
     <field name="arch" type="xml">
       <list create="0" delete="0" edit="0">
         <header>
-          <button groups="base.group_system" name="action_d2000_send" type="object" string="Gửi nhân viên đã chọn" confirm="Đã xác minh tất cả nhân viên được chọn chưa có mã trên máy? Xếp hàng tạo tài khoản thường cho từng người."/>
+          <button groups="base.group_system,hr_attendance_ronald_jack.group_hr" name="action_d2000_send" type="object" string="Gửi nhân viên đã chọn" confirm="Đã xác minh tất cả nhân viên được chọn chưa có mã trên máy? Xếp hàng tạo tài khoản thường cho từng người."/>
         </header>
         <field name="name"/>
         <field name="department_id"/>
@@ -42,7 +42,7 @@
         <field name="d2000_code"/>
         <field name="d2000_name"/>
         <field name="d2000_state"/>
-        <button groups="base.group_system" name="action_d2000_send" type="object" string="Gửi xuống máy" invisible="d2000_code" confirm="Xếp hàng tạo mã mới cho nhân viên này?"/>
+        <button groups="base.group_system,hr_attendance_ronald_jack.group_hr" name="action_d2000_send" type="object" string="Gửi xuống máy" invisible="d2000_code" confirm="Xếp hàng tạo mã mới cho nhân viên này?"/>
       </list>
     </field>
   </record>
@@ -53,7 +53,7 @@
     <field name="view_id" ref="employee_send_list"/>
     <field name="domain">[('company_id','=',allowed_company_ids[0])]</field>
   </record>
-  <menuitem id="menu_send" parent="root" name="Gửi nhân viên" action="act_send" sequence="30"/>
+  <menuitem id="menu_send" groups="hr.group_hr_user,base.group_system" parent="root" name="Gửi nhân viên" action="act_send" sequence="30"/>
   <record id="operations_list" model="ir.ui.view">
     <field name="name">tdb.d2000.operation.list</field>
     <field name="model">tdb.d2000.operation</field>
@@ -68,7 +68,7 @@
         <field name="automatic"/>
         <field name="state" widget="badge" decoration-success="state == 'done'" decoration-danger="state == 'check'"/>
         <field name="note"/>
-        <button name="action_cancel" type="object" string="Hủy" invisible="state != 'pending'" confirm="Hủy yêu cầu đang chờ?"/>
+        <button groups="base.group_system" name="action_cancel" type="object" string="Hủy" invisible="state != 'pending'" confirm="Hủy yêu cầu đang chờ?"/>
       </list>
     </field>
   </record>
@@ -89,11 +89,11 @@
           <field name="last_sync"/>
           <field name="live"/>
           <field name="counts"/>
-          <field name="auto" widget="boolean_toggle"/>
+          <field name="auto" groups="base.group_system" widget="boolean_toggle"/>
         </group>
-        <p>Bật tự động sẽ xếp hàng cấp mã trên máy cho các hồ sơ mới của công ty. Nhân viên nhập từ máy sẽ không được gửi ngược lại.</p>
+        <p groups="base.group_system">Bật tự động sẽ xếp hàng cấp mã trên máy cho các hồ sơ mới của công ty. Nhân viên nhập từ máy sẽ không được gửi ngược lại.</p>
         <footer>
-          <button name="action_save" string="Lưu thiết lập" type="object" class="btn-primary"/>
+          <button groups="base.group_system" name="action_save" string="Lưu thiết lập" type="object" class="btn-primary"/>
           <button string="Đóng" special="cancel"/>
         </footer>
       </form>
