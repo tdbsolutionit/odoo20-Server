@@ -4,7 +4,7 @@
     <field name="name">tdb.d2000.log.list</field>
     <field name="model">tdb.d2000.log</field>
     <field name="arch" type="xml">
-      <list js_class="d2000_live" create="0" delete="0" edit="0">
+      <list create="0" delete="0" edit="0">
         <header>
           <button name="action_sync" type="object" string="Tải lịch sử D2000" display="always" confirm="Tải lượt gốc cho công ty đang chọn? Không ghi bảng công." />
         </header>
@@ -53,7 +53,7 @@
     <field name="name">tdb.d2000.day.list</field>
     <field name="model">tdb.d2000.day</field>
     <field name="arch" type="xml">
-      <list js_class="d2000_live" create="0" delete="0" edit="0">
+      <list create="0" delete="0" edit="0">
         <field name="day" string="Ngày" />
         <field name="mapping_id" string="Mã trên máy" />
         <field name="employee_id" string="Nhân viên" />

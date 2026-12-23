@@ -1,0 +1,39 @@
+<odoo>
+  <!-- Keep existing external IDs for upgrades and saved links. -->
+  <record id="menu_workspace" model="ir.ui.menu"><field name="active" eval="False"/></record>
+  <record id="menu_portal" model="ir.ui.menu"><field name="active" eval="False"/></record>
+  <record id="menu_panel" model="ir.ui.menu"><field name="active" eval="False"/></record>
+
+  <menuitem id="menu_people_group" parent="root" name="Nhân viên" sequence="10"/>
+  <menuitem id="menu_mapping" parent="menu_people_group" name="Liên kết nhân viên" action="act_mapping" sequence="10"/>
+  <menuitem id="menu_send" parent="menu_people_group" name="Gửi nhân viên lên máy" action="act_send" groups="hr.group_hr_user,base.group_system" sequence="20"/>
+  <menuitem id="menu_operations" parent="menu_people_group" name="Lịch sử gửi nhân viên" action="act_operations" sequence="30"/>
+
+  <menuitem id="menu_attendance_group" parent="root" name="Bảng công" sequence="20"/>
+  <menuitem id="menu_day" parent="menu_attendance_group" name="Công theo ngày" action="act_day" sequence="10"/>
+  <menuitem id="menu_log" parent="menu_attendance_group" name="Lượt chấm từ máy" action="act_log" sequence="20"/>
+
+  <record id="view_day_pivot" model="ir.ui.view">
+    <field name="name">tdb.d2000.day.pivot</field>
+    <field name="model">tdb.d2000.day</field>
+    <field name="arch" type="xml">
+      <pivot string="Báo cáo chấm công">
+        <field name="employee_id" type="row"/>
+        <field name="day" type="col" interval="month"/>
+        <field name="span_hours" type="measure"/>
+        <field name="total" type="measure"/>
+      </pivot>
+    </field>
+  </record>
+  <record id="reports" model="ir.actions.act_window">
+    <field name="name">Báo cáo chấm công</field>
+    <field name="domain">[('employee_id', '!=', False)]</field>
+    <field name="context">{'pivot_measures': ['span_hours'], 'pivot_row_groupby': ['employee_id'], 'pivot_column_groupby': ['day:month']}</field>
+  </record>
+  <menuitem id="menu_reports" parent="root" name="Báo cáo" groups="base.group_system,group_manager" action="reports" sequence="30"/>
+
+  <menuitem id="menu_settings_group" parent="root" name="Cài đặt" groups="base.group_system,group_manager" sequence="40"/>
+  <menuitem id="menu_calendar" parent="menu_settings_group" name="Lịch làm việc" action="resource.action_resource_calendar_form" groups="base.group_system,group_manager" sequence="10"/>
+  <menuitem id="menu_controls" parent="menu_settings_group" name="Máy chấm công và giờ máy" action="open_controls" groups="base.group_system" sequence="20"/>
+  <menuitem id="cleanup_menu" parent="menu_settings_group" name="Dọn dữ liệu cũ" action="cleanup_action" groups="base.group_system" sequence="90"/>
+</odoo>

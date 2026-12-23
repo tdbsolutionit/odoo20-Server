@@ -226,12 +226,22 @@ class Day(models.Model):
     first = fields.Char(required=True)
     last = fields.Char()
     total = fields.Integer()
+    span_hours = fields.Float(string="Giờ giữa lượt đầu và cuối", compute="_compute_span_hours",
+                              store=True, digits=(12, 2))
     issue = fields.Char()
     attendance_id = fields.Many2one("hr.attendance", ondelete="restrict")
     live_attendance_id = fields.Many2one("hr.attendance", ondelete="restrict", readonly=True)
     live_start = fields.Datetime(readonly=True)
     live_end = fields.Datetime(readonly=True)
     _day_unique = models.Constraint("UNIQUE(mapping_id,day)", "Trùng ngày.")
+
+    @api.depends("first", "last")
+    def _compute_span_hours(self):
+        for day in self:
+            day.span_hours = 0
+            if day.first and day.last:
+                delta = datetime.fromisoformat(day.last) - datetime.fromisoformat(day.first)
+                day.span_hours = max(0, delta.total_seconds() / 3600)
 
     def _update_today_attendance(self):
         """Maintain only our own current-day records; leave manual edits untouched."""
