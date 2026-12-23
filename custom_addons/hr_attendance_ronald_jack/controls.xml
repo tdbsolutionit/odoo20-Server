@@ -6,11 +6,12 @@
    <form string="Cài đặt máy D2000">
     <header>
      <button name="action_read" type="object" string="Đọc thông số" class="btn-primary"/>
-     <button name="action_sync_time" type="object" string="Đồng bộ giờ" confirm="Đặt đồng hồ máy thật theo giờ Việt Nam của máy chủ?"/>
+     <button name="action_sync_time" type="object" string="Đồng bộ ngày giờ máy" confirm="Đặt ngày giờ trên D2000 theo giờ Việt Nam của máy chủ?"/>
      <button name="action_restart" type="object" string="Khởi động lại" confirm="D2000 sẽ tạm ngừng nhận chấm công. Tiếp tục?"/>
     </header>
     <sheet>
      <group><field name="company_id" readonly="1"/><field name="clock"/><field name="result"/></group>
+     <p>Đọc thông số để xem ngày giờ hiện tại. Dùng Đồng bộ ngày giờ máy để chỉnh theo giờ Việt Nam của máy chủ. Lịch làm việc của nhân viên được quản lý tại Cài đặt → Lịch làm việc.</p>
      <p>Để trống giá trị mới cho các dòng chỉ xem. Chỉ ghi khi đã biết mã trên firmware. AlarmReRec ảnh hưởng việc lưu lượt chấm. DtFmt dùng mã định dạng trên thiết bị.</p>
      <field name="lines" nolabel="1">
       <list editable="bottom" create="0" delete="0" limit="100">

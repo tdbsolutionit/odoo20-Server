@@ -5,3 +5,4 @@ from . import test_portal as test_portal
 from . import test_cleanup as test_cleanup
 from . import test_purge as test_purge
 from . import test_live
+from . import test_navigation
