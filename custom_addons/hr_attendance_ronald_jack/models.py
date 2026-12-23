@@ -189,7 +189,26 @@ class Log(models.Model):
                     old.issue = "Có lượt bổ sung sau duyệt, cần đối chiếu"
             elif old.total != vals["total"] or (old.issue or "") != vals["issue"]:
                 old.write(vals)
+        D.search([("company_id", "=", company.id), ("day", "=", today()),
+                  ("employee_id", "!=", False)])._update_today_attendance()
         return {"type": "ir.actions.client", "tag": "reload"}
+
+    @api.model
+    def _cron_live_sync(self):
+        import os
+        from odoo.exceptions import UserError
+        if not all(os.getenv(k) for k in ("D2000_HOST", "D2000_MAC", "D2000_COMM_KEY")):
+            return
+        companies = self.env["tdb.d2000.mapping"].sudo().search([]).company_id
+        if len(companies) != 1:
+            return
+        company = companies
+        try:
+            with self.env.cr.savepoint():
+                self.with_company(company).action_sync()
+                company.sudo().write({"d2000_sync_error": False})
+        except UserError:
+            company.sudo().write({"d2000_sync_error": "Không đọc được D2000. Kiểm tra mạng và cấu hình kết nối."})
 
 
 class Day(models.Model):
@@ -209,7 +228,37 @@ class Day(models.Model):
     total = fields.Integer()
     issue = fields.Char()
     attendance_id = fields.Many2one("hr.attendance", ondelete="restrict")
+    live_attendance_id = fields.Many2one("hr.attendance", ondelete="restrict", readonly=True)
+    live_start = fields.Datetime(readonly=True)
+    live_end = fields.Datetime(readonly=True)
     _day_unique = models.Constraint("UNIQUE(mapping_id,day)", "Trùng ngày.")
+
+    def _update_today_attendance(self):
+        """Maintain only our own current-day records; leave manual edits untouched."""
+        A = self.env["hr.attendance"].sudo()
+        for day in self:
+            if not day.employee_id or not day.employee_id.active or day.attendance_id:
+                continue
+            start = datetime.fromisoformat(day.first) - OFFSET
+            end = datetime.fromisoformat(day.last) - OFFSET if day.last else False
+            if end and end <= start:
+                continue
+            att = day.live_attendance_id
+            if att and (att.employee_id != day.employee_id or att.check_in != day.live_start
+                        or (att.check_out or False) != (day.live_end or False)):
+                continue
+            domain = [("employee_id", "=", day.employee_id.id), ("check_in", "<", end or datetime.max),
+                      "|", ("check_out", "=", False), ("check_out", ">", start)]
+            if att:
+                domain.append(("id", "!=", att.id))
+            if A.search_count(domain):
+                continue
+            if att:
+                if att.check_in != start or (att.check_out or False) != end:
+                    att.write({"check_in": start, "check_out": end})
+            else:
+                att = A.create({"employee_id": day.employee_id.id, "check_in": start, "check_out": end})
+            day.sudo().write({"live_attendance_id": att.id, "live_start": start, "live_end": end})
 
     def action_approve(self):
         self.ensure_one()
@@ -228,6 +277,14 @@ class Day(models.Model):
         start = datetime.fromisoformat(self.first) - OFFSET
         end = datetime.fromisoformat(self.last) - OFFSET
         A = self.env["hr.attendance"]
+        live = self.live_attendance_id
+        if live:
+            if (live.employee_id != emp or live.check_in != self.live_start
+                or (live.check_out or False) != (self.live_end or False)
+                or live.check_in != start or live.check_out != end):
+                raise UserError("Bảng công tự động đã thay đổi. Hãy đối chiếu trước khi duyệt.")
+            self.sudo().write({"attendance_id": live.id})
+            return {"type": "ir.actions.client", "tag": "reload"}
         if end <= start or A.sudo().search_count(
             [
                 ("employee_id", "=", emp.id),

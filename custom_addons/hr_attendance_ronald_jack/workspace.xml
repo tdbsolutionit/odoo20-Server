@@ -1,0 +1,7 @@
+<odoo>
+ <record id="workspace_action" model="ir.actions.client">
+  <field name="name">Trung tâm chấm công</field>
+  <field name="tag">tdb_d2000_workspace</field>
+ </record>
+ <menuitem id="menu_workspace" parent="root" name="Bảng điều khiển" action="workspace_action" sequence="0"/>
+</odoo>

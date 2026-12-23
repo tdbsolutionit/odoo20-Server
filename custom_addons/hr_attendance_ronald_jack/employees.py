@@ -181,6 +181,7 @@ class Employee(models.Model):
 
 class Company(models.Model):
     _inherit = "res.company"
+    d2000_sync_error = fields.Char(readonly=True, string="Lỗi đồng bộ D2000")
 
     d2000_auto = fields.Boolean(
         string="Tự gửi nhân viên mới xuống D2000", groups=ADMIN, copy=False
