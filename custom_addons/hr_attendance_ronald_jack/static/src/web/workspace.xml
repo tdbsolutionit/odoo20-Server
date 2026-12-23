@@ -1,0 +1,108 @@
+<templates xml:space="preserve">
+ <t t-name="hr_attendance_ronald_jack.Workspace">
+  <div class="tdb-workspace">
+   <aside class="tdb-side">
+    <div class="tdb-brand"><svg class="tdb-fingerprint" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+     <path d="M5 17C6 8 12 3 20 3s14 6 15 14 M5 23c0 5 2 9 4 12 M10 19c0-8 4-12 10-12s11 5 11 12c0 7-1 12-4 17 M10 25c0 4 1 7 3 10 M15 30c-2-5-2-9-2-11 0-6 3-9 7-9s8 4 8 9c0 9-2 15-5 19 M19 34c-3-5-3-11-3-15 0-3 1-6 4-6s5 3 5 6c0 6-1 11-3 16 M20 18c-1 5 0 8 1 11"/>
+    </svg><div><strong>TDB</strong><small>ATTENDANCE</small></div></div>
+    <nav>
+     <t t-foreach="this.tabs" t-as="tab" t-key="tab[0]">
+      <button t-att-class="this.state.tab === tab[0] ? 'active' : ''" t-on-click="() => this.select(tab[0])">
+       <i t-att-class="'fa ' + tab[2]"/><span t-esc="tab[1]"/>
+      </button>
+     </t>
+    </nav>
+    <div class="tdb-sidefoot"><i class="fa fa-building-o"/> <span t-esc="this.state.data.company"/><small>Ronald Jack · D2000</small></div>
+   </aside>
+   <main class="tdb-main">
+    <header class="tdb-header">
+     <div><h1 t-esc="this.title"/>
+      <p>Trung tâm chấm công D2000</p></div>
+     <span class="tdb-badge"><i class="fa fa-circle"/> Odoo</span>
+    </header>
+    <t t-if="this.state.tab === 'overview'">
+     <div class="tdb-metrics">
+      <div class="tdb-card"><i class="fa fa-users"/><small>Mã trên máy</small><strong t-esc="this.counts.present"/></div>
+      <div class="tdb-card"><i class="fa fa-link"/><small>Đã liên kết</small><strong t-esc="this.counts.linked"/></div>
+      <div class="tdb-card"><i class="fa fa-calendar"/><small>Ngày chờ duyệt</small><strong t-esc="this.state.data.pending"/></div>
+     </div>
+     <section class="tdb-panel"><h2>Đồng bộ và duyệt công</h2>
+      <p>Lần tải lượt gần nhất · <span t-esc="this.state.data.last || 'Chưa có'"/></p>
+      <p t-if="this.state.data.sync_error" class="text-danger" t-esc="this.state.data.sync_error"/>
+      <p>Tự kiểm tra D2000 mỗi phút khi máy chủ đã cấu hình kết nối.</p>
+      <div class="tdb-actions">
+       <button class="primary" t-att-disabled="this.state.busy" t-on-click="() => this.sync('users')">Tải tên từ D2000</button>
+       <button t-att-disabled="this.state.busy" t-on-click="() => this.sync('logs')">Tải lượt chấm</button>
+       <button t-on-click="() => this.open('days')">Duyệt bảng công</button>
+      </div>
+     </section>
+    </t>
+    <t t-elif="this.state.tab === 'people'">
+     <section class="tdb-panel">
+      <div class="tdb-actions">
+       <button class="primary" t-att-disabled="this.state.busy" t-on-click="() => this.sync('users')">Tải tên từ D2000</button>
+       <button t-on-click="() => this.open('people')">Liên kết nhân viên</button>
+       <button t-if="this.state.data.admin" t-on-click="this.purge">Xóa mã không còn trên máy</button>
+      </div>
+      <input class="tdb-search" placeholder="Tìm tên hoặc mã trên máy" t-att-value="this.state.query" t-on-input="(ev) => this.state.query = ev.target.value"/>
+      <div class="tdb-tablewrap"><table><thead><tr><th>Mã</th><th>Tên trên máy</th><th>Nhân viên Odoo</th><th>Trạng thái</th><th/></tr></thead>
+       <tbody><tr t-foreach="this.rows" t-as="r" t-key="r.id">
+        <td t-esc="r.code"/><td><strong t-esc="r.device_name || '—'"/></td>
+        <td t-esc="r.employee_id ? r.employee_id[1] : '—'"/>
+        <td><span t-att-class="r.employee_id ? 'tdb-linked' : 'tdb-pending'" t-esc="r.employee_id ? 'Đã liên kết' : 'Chưa liên kết'"/></td>
+        <td><button t-on-click="() => this.open('people')">Quản lý</button></td>
+       </tr></tbody></table></div>
+      <p t-if="!this.rows.length">Chưa có mã phù hợp.</p>
+     </section>
+    </t>
+    <t t-elif="this.state.tab === 'logs' || this.state.tab === 'days'">
+     <section class="tdb-panel">
+      <div class="tdb-actions">
+       <button t-if="this.state.tab === 'logs'" class="primary" t-att-disabled="this.state.busy" t-on-click="() => this.sync('logs')">Tải lượt chấm</button>
+       <button t-on-click="() => this.select(this.state.tab)">Làm mới</button>
+       <button t-on-click="() => this.open(this.state.tab)">Mở danh sách đầy đủ</button>
+      </div>
+      <p>Hiển thị tối đa 200 dòng gần nhất.</p>
+      <div class="tdb-tablewrap"><table>
+       <thead><tr><th t-foreach="this.columns" t-as="col" t-key="col[0]" t-esc="col[1]"/></tr></thead>
+       <tbody><tr t-foreach="this.state.sectionRows" t-as="r" t-key="r.id">
+        <td t-foreach="this.columns" t-as="col" t-key="col[0]" t-esc="this.cell(r[col[0]])"/>
+       </tr></tbody>
+      </table></div>
+     </section>
+    </t>
+    <t t-elif="this.state.tab === 'reports'">
+     <section class="tdb-panel">
+      <h2>Báo cáo theo nhân viên</h2>
+      <div class="tdb-actions tdb-filters">
+       <label>Từ ngày <input type="date" t-att-value="this.state.start" t-on-input="(ev) => this.state.start = ev.target.value"/></label>
+       <label>Đến ngày <input type="date" t-att-value="this.state.end" t-on-input="(ev) => this.state.end = ev.target.value"/></label>
+       <button class="primary" t-on-click="this.report">Xem báo cáo</button>
+      </div>
+      <input class="tdb-search" placeholder="Tìm nhân viên" t-att-value="this.state.employeeQuery" t-on-input="(ev) => this.state.employeeQuery = ev.target.value"/>
+      <p>Thời gian tính từ lượt đầu đến lượt cuối trong ngày, chưa trừ nghỉ và có thể thay đổi khi có lượt mới.</p>
+      <div class="tdb-tablewrap">
+       <table><thead><tr><th>Nhân viên</th><th>Số ngày có lượt</th><th>Giờ giữa hai lượt</th></tr></thead>
+        <tbody><tr t-foreach="this.reportGroups" t-as="g" t-key="g.id">
+         <td><details><summary t-esc="g.name"/>
+          <table><thead><tr><th>Ngày</th><th>Lượt đầu</th><th>Lượt cuối</th><th>Trạng thái</th></tr></thead>
+           <tbody><tr t-foreach="g.rows" t-as="r" t-key="r.id">
+            <td t-esc="r.day"/><td t-esc="r.first"/><td t-esc="r.last || 'Thiếu lượt'"/>
+            <td t-esc="r.attendance_id ? 'Đã duyệt' : (r.issue || 'Chờ duyệt')"/>
+           </tr></tbody></table>
+         </details></td><td t-esc="g.days"/><td t-esc="this.hours(g.span)"/>
+        </tr></tbody>
+       </table>
+      </div>
+      <p t-if="!this.reportGroups.length">Chưa có dữ liệu trong khoảng ngày này.</p>
+     </section>
+    </t>
+    <t t-else="">
+     <section class="tdb-panel"><h2 t-esc="this.title"/>
+      <button class="primary" t-on-click="() => this.open(this.state.tab)">Mở danh sách</button>
+     </section>
+    </t>
+   </main>
+  </div>
+ </t>
+</templates>

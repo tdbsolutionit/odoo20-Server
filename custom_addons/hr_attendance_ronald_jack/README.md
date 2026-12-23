@@ -37,3 +37,11 @@ Khi nâng cấp, sao lưu cơ sở dữ liệu và filestore, sau đó nâng c�
 ## Gửi nhân viên và nhận sự kiện (20.0.1.2.0)
 
 Xem [hướng dẫn Windows, điều kiện cấp mã và đăng ký tại máy](WINDOWS.md). Chế độ tự gửi hồ sơ mới và đăng ký từ xa mặc định tắt.
+
+### Bảng điều khiển và đồng bộ tự động (1.8.0)
+
+Vào Chấm công D2000 → Bảng điều khiển. Quản lý D2000 có thể mở Báo cáo, chọn khoảng ngày tối đa 93 ngày và mở từng nhân viên để xem chi tiết. Giờ báo cáo là khoảng giữa lượt đầu và cuối, chưa trừ nghỉ.
+
+Sau khi cấu hình ba biến D2000_HOST, D2000_MAC, D2000_COMM_KEY cho tiến trình Odoo và tải danh sách, liên kết nhân viên, tác vụ “D2000 - Tự đồng bộ chấm công” đọc lịch sử mỗi phút. Kiểm tra tác vụ trong Cài đặt kỹ thuật → Hành động theo lịch. Giao diện làm mới mỗi 30 giây. Thời gian thực tế phụ thuộc mạng và lịch chạy Odoo. Tác vụ chỉ chạy khi danh sách liên kết thuộc một công ty.
+
+Với ngày hiện tại, lượt đầu tạo bản ghi vào làm, lượt sau cập nhật giờ ra theo lượt cuối. Cách tính giả định một ca mỗi ngày. Máy có nhiều ca hoặc lượt nghỉ giữa ca cần đối chiếu và điều chỉnh trước khi dùng tính lương. Bản ghi đã sửa thủ công không bị tác vụ ghi đè. Ngày thiếu lượt cần được quản lý xử lý. Sau ngày làm việc, duyệt bảng công để xác nhận bản ghi tự động.

@@ -1,0 +1,29 @@
+<odoo>
+ <record id="purge_form" model="ir.ui.view">
+  <field name="name">tdb.d2000.purge.form</field>
+  <field name="model">tdb.d2000.purge</field>
+  <field name="arch" type="xml">
+   <form string="Xóa mã không còn trên máy">
+    <group>
+     <field name="company_id"/>
+     <field name="preview"/>
+     <field name="candidates" invisible="1"/>
+     <field name="confirm"/>
+    </group>
+    <p>Đọc lại D2000 trước khi xóa. Giữ mã có liên kết, lịch sử, yêu cầu gửi hoặc UID do Odoo quản lý. Chỉ xóa liên kết mã trong Odoo.</p>
+    <footer>
+     <button name="action_preview" type="object" string="Xem trước"/>
+     <button name="action_delete" type="object" string="Xóa mã đủ điều kiện" class="btn-danger" invisible="not confirm or not preview" confirm="Xóa vĩnh viễn các mã đã xem trước trong Odoo?"/>
+     <button string="Đóng" special="cancel"/>
+    </footer>
+   </form>
+  </field>
+ </record>
+ <record id="purge_action" model="ir.actions.act_window">
+  <field name="name">Xóa mã không còn trên máy</field>
+  <field name="res_model">tdb.d2000.purge</field>
+  <field name="view_mode">form</field>
+  <field name="view_id" ref="purge_form"/>
+  <field name="target">new</field>
+ </record>
+</odoo>
