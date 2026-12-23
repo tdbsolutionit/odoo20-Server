@@ -1,5 +1,5 @@
 <odoo>
-  <menuitem id="root" name="Chấm công D2000" groups="base.group_system" />
+  <menuitem id="root" name="Chấm công D2000" groups="base.group_system,group_hr" />
   <record id="view_log" model="ir.ui.view">
     <field name="name">tdb.d2000.log.list</field>
     <field name="model">tdb.d2000.log</field>
@@ -31,14 +31,14 @@
       <list create="0" delete="0" editable="bottom">
         <header>
           <button name="action_sync_users" type="object" string="Tải tên từ D2000" display="always" confirm="Cập nhật tên và mã từ máy cho công ty hiện tại? Không tạo nhân viên."/>
-          <button name="action_review" type="object" string="Xem lại và tạo nhân viên"/>
+          <button groups="base.group_system" name="action_review" type="object" string="Xem lại và tạo nhân viên"/>
         </header>
         <field name="present" optional="show"/>
         <field name="code" string="Mã trên máy" />
         <field name="device_name"/>
         <field name="employee_id" string="Nhân viên Odoo" options="{'no_create': True}"/>
         <field name="state" widget="badge" decoration-success="employee_id" decoration-warning="not employee_id"/>
-        <button name="action_review" type="object" string="Tạo nhân viên" invisible="employee_id or not present"/>
+        <button groups="base.group_system" name="action_review" type="object" string="Tạo nhân viên" invisible="employee_id or not present"/>
       </list>
     </field>
   </record>

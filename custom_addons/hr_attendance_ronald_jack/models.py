@@ -5,7 +5,7 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from .logic import OFFSET, prepare, summarize
-from .terminal import connection, device_lock, roster
+from .terminal import connection, device_lock, roster, require_operator
 
 
 def normalized(name):
@@ -17,8 +17,10 @@ def today():
     return (fields.Datetime.now() + OFFSET).date().isoformat()
 
 
-def lock(env):
-    if not env.su and not env.user.has_group("base.group_system"):
+def lock(env, operator=False):
+    if operator:
+        require_operator(env)
+    elif not env.su and not env.user.has_group("base.group_system"):
         raise UserError("Cần quyền quản trị hệ thống.")
     env.cr.execute("SELECT pg_try_advisory_xact_lock(726451801)")
     if not env.cr.fetchone()[0]:
@@ -147,7 +149,7 @@ class Log(models.Model):
 
     def _read_device(self, users_only=False):
         device_lock(self.env)
-        lock(self.env)
+        lock(self.env, operator=True)
         with connection(self.env) as c:
             if users_only:
                 return {
@@ -166,6 +168,8 @@ class Log(models.Model):
         company = self.env.company
         self.env["tdb.d2000.operation"]._heartbeat()
         known = set(self.search([]).mapped("token"))
+        cutoff = company.sudo().d2000_ignore_before
+        logs = [r for r in logs if not cutoff or r["local"][:10] >= str(cutoff)]
         new = [dict(r, company_id=company.id) for r in logs if r["token"] not in known]
         if new:
             self.sudo().create(new)
@@ -209,7 +213,7 @@ class Day(models.Model):
 
     def action_approve(self):
         self.ensure_one()
-        lock(self.env)
+        lock(self.env, operator=True)
         self.check_access("read")
         emp = self.employee_id
         if not emp or not emp.active or emp.company_id != self.env.company:

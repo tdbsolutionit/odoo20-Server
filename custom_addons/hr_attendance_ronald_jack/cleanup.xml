@@ -1,0 +1,30 @@
+<odoo>
+ <record id="cleanup_form" model="ir.ui.view">
+  <field name="name">tdb.d2000.cleanup.form</field>
+  <field name="model">tdb.d2000.cleanup</field>
+  <field name="arch" type="xml">
+   <form string="Dọn dữ liệu cũ">
+    <group>
+     <field name="company_id"/>
+     <field name="cutoff"/>
+     <field name="preview"/>
+     <field name="checked_cutoff" invisible="1"/>
+     <field name="confirm"/>
+    </group>
+    <p>Chỉ xóa lượt gốc và ngày chưa ghi công trước mốc đã chọn trong Odoo. Giữ nhân viên, liên kết, công đã ghi và dữ liệu trên D2000. Hãy sao lưu trước. Mốc này cũng áp dụng cho các lần tải tiếp theo.</p>
+    <footer>
+     <button name="action_preview" type="object" string="Xem trước"/>
+     <button name="action_delete" type="object" string="Xóa dữ liệu cũ" class="btn-danger" invisible="not confirm or checked_cutoff != cutoff" confirm="Xóa vĩnh viễn các dòng đủ điều kiện trong Odoo?"/>
+     <button string="Đóng" special="cancel"/>
+    </footer>
+   </form>
+  </field>
+ </record>
+ <record id="cleanup_action" model="ir.actions.act_window">
+  <field name="name">Dọn dữ liệu cũ</field>
+  <field name="res_model">tdb.d2000.cleanup</field>
+  <field name="view_mode">form</field>
+  <field name="target">new</field>
+ </record>
+ <menuitem id="cleanup_menu" parent="root" name="Dọn dữ liệu cũ" action="cleanup_action" groups="base.group_system" sequence="90"/>
+</odoo>

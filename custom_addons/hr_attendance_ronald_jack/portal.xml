@@ -1,0 +1,41 @@
+<odoo>
+ <record id="portal_form" model="ir.ui.view">
+  <field name="name">tdb.d2000.portal.form</field>
+  <field name="model">tdb.d2000.portal</field>
+  <field name="arch" type="xml">
+   <form string="Trung tâm chấm công D2000" create="0" delete="0" edit="0">
+    <sheet>
+     <div class="oe_title"><h1>Trung tâm chấm công D2000</h1></div>
+     <p>Quản lý dữ liệu chấm công và duyệt bảng công theo công ty đang chọn.</p>
+     <group>
+      <field name="company_id"/>
+      <field name="last_sync"/>
+     </group>
+     <group string="Tổng quan">
+      <field name="users_count"/>
+      <field name="linked_count"/>
+      <field name="pending_count"/>
+     </group>
+     <group string="Đồng bộ từ máy" col="2">
+      <button name="refresh_users" type="object" string="Tải tên từ D2000" confirm="Đọc danh sách từ máy và cập nhật liên kết trong Odoo?"/>
+      <button name="refresh_logs" type="object" string="Tải lượt chấm" class="btn-primary" confirm="Tải lượt chấm về Odoo? Chưa ghi công chính thức."/>
+     </group>
+     <group string="Tra cứu và duyệt" col="2">
+      <button name="%(act_mapping)d" type="action" string="Liên kết nhân viên"/>
+      <button name="%(act_log)d" type="action" string="Lượt gốc"/>
+      <button name="%(act_day)d" type="action" string="Duyệt bảng công"/>
+      <button name="%(reports)d" type="action" groups="base.group_system,hr_attendance_ronald_jack.group_manager" string="Phân tích lượt chấm"/>
+      <button name="%(act_operations)d" type="action" string="Nhật ký gửi"/>
+     </group>
+    </sheet>
+   </form>
+  </field>
+ </record>
+ <record id="portal_server_action" model="ir.actions.server">
+  <field name="name">Trung tâm chấm công</field>
+  <field name="model_id" ref="model_tdb_d2000_portal"/>
+  <field name="state">code</field>
+  <field name="code">action = model.open_portal()</field>
+ </record>
+ <menuitem id="menu_portal" parent="root" name="Trung tâm chấm công" action="portal_server_action" sequence="1"/>
+</odoo>

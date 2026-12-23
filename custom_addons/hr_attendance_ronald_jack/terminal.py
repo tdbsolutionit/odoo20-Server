@@ -21,18 +21,23 @@ def require_admin(env):
         raise UserError("Cần quyền quản trị hệ thống.")
 
 
+def require_operator(env):
+    if not env.su and not env.user.has_group("hr_attendance_ronald_jack.group_hr"):
+        require_admin(env)
+
+
 def device_lock(env):
-    require_admin(env)
+    require_operator(env)
     # The real-time listener yields to waiting transactions every two seconds.
     with env.cr.savepoint():
         env.cr.execute("SELECT pg_advisory_xact_lock(%s)", (DEVICE_LOCK,))
 
 
 @contextmanager
-def connection(env):
+def connection(env, *, reboot=False):
     from zk import ZK
 
-    require_admin(env)
+    require_operator(env)
     for model in ("tdb.d2000.log", "tdb.d2000.mapping"):
         if env[model].sudo().search_count([("company_id", "!=", env.company.id)]):
             raise UserError("Hãy chọn công ty đã dùng trong lần tải đầu.")
@@ -59,7 +64,11 @@ def connection(env):
                 raise UserError("Thiết bị không khớp cấu hình đã đăng ký.")
             yield c
         finally:
-            c.disconnect()
+            try:
+                c.disconnect()
+            except Exception:
+                if not reboot:
+                    raise
     except UserError:
         raise
     except Exception:  # noqa: BLE001, S110 - redact vendor exceptions
