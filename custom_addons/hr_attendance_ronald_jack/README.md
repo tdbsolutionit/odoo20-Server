@@ -52,3 +52,7 @@ Trong Lịch làm việc, cấu hình các ngày và giờ làm rồi gán lịc
 Sau khi cấu hình D2000_HOST, D2000_MAC, D2000_COMM_KEY cho tiến trình Odoo và tải danh sách cho một công ty, tác vụ “D2000 - Tự đồng bộ chấm công” đọc lịch sử mỗi phút. Kiểm tra tác vụ trong Cài đặt kỹ thuật → Hành động theo lịch. Thời gian thực tế phụ thuộc mạng và lịch chạy Odoo.
 
 Với ngày hiện tại, lượt đầu tạo bản ghi vào làm, lượt sau cập nhật giờ ra theo lượt cuối. Cách tính giả định một ca mỗi ngày. Máy có nhiều ca hoặc lượt nghỉ giữa ca cần đối chiếu trước khi dùng tính lương. Bản ghi đã sửa thủ công không bị tác vụ ghi đè. Ngày thiếu lượt cần được quản lý xử lý. Sau ngày làm việc, duyệt bảng công để xác nhận bản ghi tự động.
+
+### Xóa nhật ký gửi lỗi (1.9.1)
+
+Quản trị viên có thể xóa các yêu cầu gửi ở trạng thái lỗi hoặc đã hủy trong Nhật ký gửi D2000. Yêu cầu đang chờ và yêu cầu đã gửi thành công được giữ lại. Xóa nhật ký không xóa nhân viên hoặc dữ liệu trên thiết bị.

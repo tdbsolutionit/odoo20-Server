@@ -1,6 +1,6 @@
 {
     "name": "TDB - Ronald Jack D2000",
-    "version": "20.0.1.9.0",
+    "version": "20.0.1.9.1",
     "license": "LGPL-3",
     "author": "TDB Solution",
     "depends": ["hr_attendance"],

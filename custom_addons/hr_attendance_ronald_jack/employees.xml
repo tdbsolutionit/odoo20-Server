@@ -59,6 +59,9 @@
     <field name="model">tdb.d2000.operation</field>
     <field name="arch" type="xml">
       <list create="0" delete="0" edit="0">
+        <header>
+          <button groups="base.group_system" name="action_delete_failed" type="object" string="Xóa mục lỗi hoặc đã hủy" display="always" confirm="Chỉ xóa các mục đang chọn có kết quả Cần kiểm tra hoặc Đã hủy. Thao tác không xóa nhân viên hay dữ liệu trên máy."/>
+        </header>
         <field name="create_date" string="Yêu cầu lúc"/>
         <field name="create_uid" string="Người tạo"/>
         <field name="employee_id"/>

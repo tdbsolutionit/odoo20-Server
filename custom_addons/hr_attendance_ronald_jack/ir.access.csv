@@ -7,7 +7,7 @@ access_mapping,D2000 mapping,tdb.d2000.mapping,base.group_system,ru,
 company_mapping,D2000 company mapping,tdb.d2000.mapping,base.group_system,r,"[('company_id','in',company_ids)]"
 review,D2000 review,tdb.d2000.review,base.group_system,crud,
 review_line,D2000 review line,tdb.d2000.review.line,base.group_system,crud,
-operations,D2000 operations,tdb.d2000.operation,base.group_system,r,
+operations,D2000 operations,tdb.d2000.operation,base.group_system,ru,
 company_operations,D2000 operations by company,tdb.d2000.operation,base.group_system,r,"[('company_id','in',company_ids)]"
 panel,D2000 dashboard,tdb.d2000.panel,base.group_system,crud,
 access_device_control,Device control,tdb.d2000.control,base.group_system,crud,
