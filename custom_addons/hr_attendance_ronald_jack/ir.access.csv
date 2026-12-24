@@ -21,3 +21,5 @@ access_portal,Chấm công web,tdb.d2000.portal,hr_attendance_ronald_jack.group_
 access_portal_admin,Chấm công web admin,tdb.d2000.portal,base.group_system,crud,
 cleanup_admin,Dọn dữ liệu D2000,tdb.d2000.cleanup,base.group_system,crud,
 purge_admin,Xóa mã D2000,tdb.d2000.purge,base.group_system,crud,
+payroll_export_admin,Xuất bảng công để tính lương,tdb.d2000.payroll.export,base.group_system,crud,
+payroll_export_manager,Xuất bảng công để tính lương,tdb.d2000.payroll.export,hr_attendance_ronald_jack.group_manager,crud,

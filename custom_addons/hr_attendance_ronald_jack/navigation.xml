@@ -42,6 +42,7 @@
     <field name="context">{'pivot_measures': ['span_hours'], 'pivot_row_groupby': ['employee_id'], 'pivot_column_groupby': ['day:month']}</field>
   </record>
   <menuitem id="menu_reports" parent="root" name="Báo cáo" groups="base.group_system,group_manager" action="reports" sequence="30"/>
+  <menuitem id="menu_payroll_export" parent="menu_reports" name="Xuất bảng công tính lương" groups="base.group_system,group_manager" action="action_payroll_export" sequence="20"/>
 
   <menuitem id="menu_settings_group" parent="root" name="Cài đặt" groups="base.group_system,group_manager" sequence="40"/>
   <menuitem id="menu_calendar" parent="menu_settings_group" name="Lịch làm việc" action="resource.action_resource_calendar_form" groups="base.group_system,group_manager" sequence="10"/>
