@@ -2,6 +2,8 @@
 
 Module cho một máy và một công ty. Quản trị viên tải lượt chấm, liên kết mã nhân viên rồi duyệt từng ngày. Việc tải lịch sử không tự ghi vào hr.attendance.
 
+Quản lý D2000 có thể vào **Báo cáo → Xuất bảng công tính lương** để tải CSV của các ngày đã duyệt trong khoảng ngày chọn. Tệp dùng giờ vào/ra và tổng giờ Odoo ghi trong `hr.attendance`; chưa tính lương, tăng ca, bảo hiểm hoặc thuế.
+
 ## Cài đặt
 
 1. Sao lưu và thử trên cơ sở dữ liệu thử nghiệm. Thêm custom_addons vào addons_path của Odoo.
