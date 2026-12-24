@@ -236,6 +236,21 @@ class Operation(models.Model):
         self.filtered(lambda j: j.state == "pending").sudo().write({"state": "cancel"})
         return {"type": "ir.actions.client", "tag": "reload"}
 
+    def action_delete_failed(self):
+        require_admin(self.env)
+        self.check_access("unlink")
+        if not self or any(job.state not in ("check", "cancel") for job in self):
+            raise UserError("Chỉ xóa được yêu cầu lỗi hoặc đã hủy. Yêu cầu đang chờ và đã gửi được giữ lại.")
+        self.unlink()
+        return {"type": "ir.actions.client", "tag": "reload"}
+
+    def unlink(self):
+        require_admin(self.env)
+        self.check_access("unlink")
+        if any(job.state not in ("check", "cancel") for job in self):
+            raise UserError("Chỉ xóa được yêu cầu lỗi hoặc đã hủy. Yêu cầu đang chờ và đã gửi được giữ lại.")
+        return super().unlink()
+
     def _run_queue(self):
         require_admin(self.env)
         jobs = self.sudo().search([("state", "=", "pending")], order="id", limit=3)
