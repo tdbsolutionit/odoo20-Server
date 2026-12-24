@@ -238,18 +238,18 @@ class Operation(models.Model):
 
     def action_delete_failed(self):
         require_admin(self.env)
-        self.check_access("unlink")
-        if not self or any(job.state not in ("check", "cancel") for job in self):
-            raise UserError("Chỉ xóa được yêu cầu lỗi hoặc đã hủy. Yêu cầu đang chờ và đã gửi được giữ lại.")
+        if not self:
+            raise UserError("Chọn ít nhất một mục cần xóa.")
         self.unlink()
         return {"type": "ir.actions.client", "tag": "reload"}
 
     def unlink(self):
         require_admin(self.env)
-        self.check_access("unlink")
         if any(job.state not in ("check", "cancel") for job in self):
             raise UserError("Chỉ xóa được yêu cầu lỗi hoặc đã hủy. Yêu cầu đang chờ và đã gửi được giữ lại.")
-        return super().unlink()
+        if any(job.company_id not in self.env.companies for job in self):
+            raise UserError("Chỉ xóa lịch sử thuộc công ty đang được phép truy cập.")
+        return super(Operation, self.sudo()).unlink()
 
     def _run_queue(self):
         require_admin(self.env)
