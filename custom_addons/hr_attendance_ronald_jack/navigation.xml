@@ -35,7 +35,7 @@
         <field name="mapping_id" string="Mã trên máy"/>
         <filter name="has_attendance" string="Đã ghi công" domain="[('attendance_id', '!=', False)]"/>
         <filter name="needs_review" string="Chờ duyệt" domain="[('attendance_id', '=', False), ('issue', '=', False), ('employee_id', '!=', False)]"/>
-        <group string="Nhóm theo">
+        <group>
           <filter name="group_employee" string="Nhân viên" context="{'group_by': 'employee_id'}"/>
           <filter name="group_day" string="Ngày" context="{'group_by': 'day'}"/>
           <filter name="group_month" string="Tháng" context="{'group_by': 'day:month'}"/>
