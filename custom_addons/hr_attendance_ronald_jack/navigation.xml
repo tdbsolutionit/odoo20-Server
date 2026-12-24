@@ -29,17 +29,9 @@
     <field name="name">tdb.d2000.day.report.search</field>
     <field name="model">tdb.d2000.day</field>
     <field name="arch" type="xml">
-      <search string="Tìm báo cáo chấm công">
-        <field name="employee_id" string="Tìm nhân viên"/>
-        <field name="day" string="Ngày"/>
-        <field name="mapping_id" string="Mã trên máy"/>
-        <filter name="has_attendance" string="Đã ghi công" domain="[('attendance_id', '!=', False)]"/>
-        <filter name="needs_review" string="Chờ duyệt" domain="[('attendance_id', '=', False), ('issue', '=', False), ('employee_id', '!=', False)]"/>
-        <group>
-          <filter name="group_employee" string="Nhân viên" context="{'group_by': 'employee_id'}"/>
-          <filter name="group_day" string="Ngày" context="{'group_by': 'day'}"/>
-          <filter name="group_month" string="Tháng" context="{'group_by': 'day:month'}"/>
-        </group>
+      <search>
+        <field name="employee_id"/>
+        <field name="day"/>
       </search>
     </field>
   </record>
